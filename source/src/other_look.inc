@@ -93,6 +93,29 @@ void ol_drop(uint32_t& c)
         coll_release(c);
     c = 0xFFFFFFFF;
 }
+// A load tears the world down. A read or a hidden copy that is in flight must
+// not resume into the rebuilt world: forget the handles (never delete a ped
+// from here) and let the saved look be loaded again after the load. A look
+// that is already on stays on; ol_tick re-holds it from its file.
+void ol_load_cancel()
+{
+    if (g_ol.st == OlState::On || g_ol.st == OlState::Cached) {
+        if (g_ol.src.valid() && g_ol.ours)
+            g_ol.kill = false;  // the load destroys it; do not delete it from here
+        g_ol.src = {};
+        g_ol.pick = {};
+        g_ol.ours = false;
+        g_ol.owner = 0;
+        g_ol.loaded = false;  // ol_load() re-holds the saved look after the load
+        return;
+    }
+    ol_word_drop(g_ol.word);
+    ol_word_drop(g_ol.word_old);
+    ol_drop(g_ol.hold);
+    ol_drop(g_ol.coll);
+    g_ol = OlState{};
+    g_ol.st = OlState::Off;
+}
 // The person's pieces stay in memory through a collection that is kept requested.
 bool ol_hold_make()
 {

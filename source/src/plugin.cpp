@@ -223,6 +223,7 @@ bool call(uint64_t hash, vise::NativeCall& nc)
 }
 // True while the screen is black or the loading screen is up. Asked once per tick; changes are logged.
 bool g_load_now = false;
+bool g_load_entered = false;  // a load started this tick: the swap in flight must be cancelled
 double g_load_asked = -1, g_load_since = 0;
 bool in_load()
 {
@@ -239,7 +240,8 @@ bool in_load()
     const bool v = scr || out || fading;
     if (v != g_load_now) {
         if (v)
-            g_load_since = g_now, logf("load: the game is loading or the screen is black (loading screen %d, faded out %d, fading out %d) - the mod touches nothing", scr, out, fading);
+            g_load_since = g_now, g_load_entered = true,
+            logf("load: the game is loading or the screen is black (loading screen %d, faded out %d, fading out %d) - the mod touches nothing", scr, out, fading);
         else
             logf("load: over after %.1f s - the mod works again", g_now - g_load_since);
         g_load_now = v;
@@ -3089,6 +3091,42 @@ void menu_shutdown()
 #include "fit.inc"
 #include "other_look.inc"
 #include "creator.inc"
+
+// A load tears the world down. A "become" swap that was mid-flight must not
+// resume against the rebuilt world (stale hidden copy, stale outfit request).
+// Release what is ours, forget the peds without touching them, and rebuild the
+// look from the model wait once the load is over. A look already in place
+// (Stage::Ready) is left alone: it re-converges when the player is back.
+void load_cancel_inflight()
+{
+    if (coll_valid(g_pending)) {
+        coll_release(g_pending);
+        g_pending = 0xFFFFFFFF;
+    }
+    if (g_stage == Stage::BuildSrc) {
+        g_mped = {};
+        g_mped_ours = false;
+        g_mped_owner = 0;
+        g_pick = {};
+        g_spawn = SpawnTask{};
+        g_spawn_ask_at = -1;
+        g_build = Build::Find;
+        g_build_tries = 0;
+        g_settle_n = 0;
+        g_last_cap.clear();
+        // The load drops the model/outfit request with the world: ask again.
+        g_wear_word = 0;
+        g_wear_tried = false;
+        g_src_id = INVALID_MODEL_ID;
+        g_src_outfit = IdOut{};
+        g_wear_at0 = g_now;
+        g_stage = Stage::WaitModel;
+    }
+    g_next = g_now;
+    ol_load_cancel();
+    logf("load: the swap in flight was cancelled (stage %d) - it starts again after the load", static_cast<int>(g_stage));
+}
+
 void VISE_CALL on_tick(void*, double dt)
 {
     if (dt > 0 && dt < 5)
@@ -3097,6 +3135,18 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_now - g_cfg_check >= 1.0) {
         g_cfg_check = g_now;
         load_cfg(false);
+    }
+    // On the tick a load starts, cancel a swap that is in flight: the load is
+    // about to take the world (and any hidden copy) apart. Once per load edge.
+    if (g_base && g_stage != Stage::Init) {
+        if (in_load()) {
+            if (g_load_entered) {
+                g_load_entered = false;
+                load_cancel_inflight();
+            }
+        } else {
+            g_load_entered = false;
+        }
     }
     if (g_base && g_stage != Stage::Init && !(g_stage != Stage::Broken && in_load()))
         choice_tick();  // every tick, also when the look part is stopped
