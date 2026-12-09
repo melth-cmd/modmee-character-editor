@@ -1,0 +1,58 @@
+name: build-windows
+
+on:
+  push:
+    branches: [build/phase0]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch VISE SDK 0.3.2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/letilav0/VISE/releases/download/v0.3.2/VISE-Developer-SDK-0.3.2-windows-x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile sdk.zip
+          $hash = (Get-FileHash sdk.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $want = 'cf6b6df1256cbce431f35419ee336a06790c215f8cb581214576b894cd00969a'
+          if ($hash -ne $want) { throw "VISE SDK SHA256 mismatch: $hash" }
+          Expand-Archive sdk.zip -DestinationPath sdk -Force
+          $inc = Get-ChildItem sdk -Recurse -Directory -Filter include |
+            Where-Object { Test-Path (Join-Path $_.FullName 'vise.hpp') } |
+            Select-Object -First 1
+          if (-not $inc) { throw 'VISE include directory not found in the SDK zip' }
+          "VISE_INC=$($inc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Configure
+        run: cmake -S source -B build -DVISE_SDK="$env:VISE_INC"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Stage the release layout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force stage/modmee_core | Out-Null
+          Copy-Item build/Release/modmee.asi stage/modmee.asi
+          Copy-Item build/Release/modmee_core.dll stage/modmee_core/modmee_core.dll
+          Copy-Item plugins/modmee_people.txt stage/
+          Copy-Item plugins/modmee_controls_default.txt stage/
+          Copy-Item plugins/modmee_controls_default_072b3ff4.txt stage/
+          Copy-Item plugins/modmee_src_shape.txt stage/
+          Get-ChildItem stage -Recurse | Select-Object FullName, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: modmee-windows-x64
+          path: stage
+          if-no-files-found: error
+          retention-days: 14

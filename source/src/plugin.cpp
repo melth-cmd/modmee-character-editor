@@ -44,6 +44,12 @@
 #include "zrox_appear.hpp"
 
 #define CORE_VERSION "0.22.8"
+// Local build marker (set by CMake; a test can see it in modmee.log).
+#ifndef MODMEE_LOCAL_BUILD
+#define MODMEE_LOCAL_BUILD dev
+#endif
+#define MM_STRINGIFY2(x) #x
+#define MM_STRINGIFY(x) MM_STRINGIFY2(x)
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -3933,6 +3939,7 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
     adopt_old_files();  // before the log and the ini are opened: both may be among them
     g_log = _wfopen((g_dir / MM_BASE L".log").c_str(), L"ab");
     logf("---- " MM_NAME " core %s loaded", CORE_VERSION);
+    logf("local build: %s", MM_STRINGIFY(MODMEE_LOCAL_BUILD));
     if (g_adopted[0] || g_adopted[1] || g_adopted[2])
         logf("files of an earlier version (lucia_mandy*): %d taken over under the new names, %d left alone (the new one exists), %d could not be renamed",
              g_adopted[0], g_adopted[1], g_adopted[2]);
