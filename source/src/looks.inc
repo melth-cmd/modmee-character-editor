@@ -249,8 +249,14 @@ void looks_tick()
         logf("look: index %d outfit %08x -> no look", index, outfits[index].first);
         return;
     }
-    const uint32_t lead_id = model_id_of(g_lucia_model ? g_lucia_model : entity_model(player_ped()));
+    const uint64_t lead_hash = entity_model(player_ped());
+    const uint32_t lead_id = model_id_of(lead_hash);
     const uint32_t lead_number = look_model_number(lead_id);
+    static uint64_t said_lead = 0;
+    if (said_lead != lead_hash) {
+        said_lead = lead_hash;
+        logf("look: lead model hash %016llx id %06x number %06x", (unsigned long long)lead_hash, lead_id, lead_number);
+    }
     if (g_cfg.look_dump && dumped != g_cfg.look_source) {
         dumped = g_cfg.look_source;
         look_dump_source(g_cfg.look_source, lead_number);
