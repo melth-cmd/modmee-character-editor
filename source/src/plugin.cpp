@@ -3136,6 +3136,7 @@ void load_cancel_inflight()
     }
     g_next = g_now;
     ol_load_cancel();
+    looks_load_cancel();
     logf("load: the swap in flight was cancelled (stage %d) - it starts again after the load", static_cast<int>(g_stage));
 }
 

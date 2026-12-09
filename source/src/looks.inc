@@ -11,6 +11,15 @@
 
 namespace {
 
+uint64_t lk_source = 0;
+int lk_index = -1;
+int lk_attempts = 0;
+double lk_retry_at = 0;
+uint16_t lk_wear_word = 0;
+uint32_t lk_wear_id = INVALID_MODEL_ID;
+uint64_t lk_said_missing = 0;
+uint8_t lk_look[16] = {};
+
 // The game's default-look routine fills the 12-byte look (id, filed, kind) of a model's look.
 void look_default(uint32_t model_number, uint32_t index, uint8_t* out)
 {
@@ -47,22 +56,30 @@ bool look_dress(const uint8_t* look, uintptr_t* record_out = nullptr)
     return dress(player, look, 2, token, blocks[0], blocks[1]) != 0;
 }
 
+void look_forget()
+{
+    lk_source = 0;
+    lk_index = -1;
+    lk_attempts = 0;
+    lk_retry_at = 0;
+}
+
+// A load tears the ped's clothes away and drops the outfit request: apply the look again after it.
+void looks_load_cancel()
+{
+    look_forget();
+    lk_wear_word = 0;
+    lk_wear_id = INVALID_MODEL_ID;
+}
+
 void looks_tick()
 {
-    static uint64_t last_source = 0;
-    static int last_index = -1;
-    static int attempts = 0;
-    static double retry_at = 0;
-    static uint16_t wear_word = 0;
-    static uint32_t wear_id = INVALID_MODEL_ID;
-    static uint64_t said_missing = 0;
-    static uint8_t look[16] = {};
-
     if (g_cfg.look_mode != 1) {
-        last_source = 0, last_index = -1, attempts = 0, retry_at = 0;
+        look_forget();
         return;
     }
     if (g_cfg.enabled) {
+        look_forget();  // the native person path owns the look now; re-apply when it lets go
         static bool said = false;
         if (!said) {
             said = true;
@@ -76,16 +93,16 @@ void looks_tick()
         return;  // wait for the game to say who is played
     const uint32_t source_id = model_id_of(g_cfg.look_source);
     if (source_id == INVALID_MODEL_ID) {
-        if (said_missing != g_cfg.look_source) {
-            said_missing = g_cfg.look_source;
+        if (lk_said_missing != g_cfg.look_source) {
+            lk_said_missing = g_cfg.look_source;
             logf("look: %016llx is not a model this game knows", (unsigned long long)g_cfg.look_source);
         }
         return;
     }
     const auto outfits = model_outfits(g_cfg.look_source);
     if (outfits.empty()) {
-        if (said_missing != g_cfg.look_source) {
-            said_missing = g_cfg.look_source;
+        if (lk_said_missing != g_cfg.look_source) {
+            lk_said_missing = g_cfg.look_source;
             logf("look: %016llx (id %06x) has no outfits", (unsigned long long)g_cfg.look_source, source_id);
         }
         return;
@@ -95,18 +112,18 @@ void looks_tick()
     const uint32_t source_number = source_id & 0x3FFFFFu;  // NO_MODEL, as Protagonist Swap's lookup
     IdOut oid{};
     if (!model_outfit_id(source_id, kit, oid)) {
-        if (said_missing != g_cfg.look_source) {
-            said_missing = g_cfg.look_source;
+        if (lk_said_missing != g_cfg.look_source) {
+            lk_said_missing = g_cfg.look_source;
             logf("look: no outfit id for model %06x kit %08x", source_id, kit);
         }
         return;
     }
     // Load the outfit's files and keep the request held; the dress routine needs the record.
-    if (wear_id != source_id || !wear_word) {
-        wear_word = request_model_wearing(source_id, oid);
-        wear_id = source_id;
+    if (lk_wear_id != source_id || !lk_wear_word) {
+        lk_wear_word = request_model_wearing(source_id, oid);
+        lk_wear_id = source_id;
         logf("look: requested %016llx id %06x wearing %08x (index %d), request word %04x", (unsigned long long)g_cfg.look_source, source_id, kit,
-             index, wear_word);
+             index, lk_wear_word);
     }
     if (!model_outfit_loaded(source_id, oid)) {
         static double last_wait_log = 0;
@@ -116,34 +133,34 @@ void looks_tick()
         }
         return;
     }
-    look_default(source_number, static_cast<uint32_t>(index), look);
-    const uint32_t look_id = look_u32(look);
-    const uint32_t look_filed = look_u32(look + 4);
-    const uint32_t look_kind = look_u32(look + 8);
+    look_default(source_number, static_cast<uint32_t>(index), lk_look);
+    const uint32_t look_id = look_u32(lk_look);
+    const uint32_t look_filed = look_u32(lk_look + 4);
+    const uint32_t look_kind = look_u32(lk_look + 8);
     if (look_id == 0) {
         logf("look: index %d kit %08x -> no look", index, kit);
         return;
     }
-    const bool changed = g_cfg.look_source != last_source || index != last_index;
+    const bool changed = g_cfg.look_source != lk_source || index != lk_index;
     if (changed) {
-        last_source = g_cfg.look_source;
-        last_index = index;
-        attempts = 0;
-        retry_at = 0;
+        lk_source = g_cfg.look_source;
+        lk_index = index;
+        lk_attempts = 0;
+        lk_retry_at = 0;
         logf("look: index %d kit %08x -> id %08x filed %08x kind %08x (outfit loaded)", index, kit, look_id, look_filed, look_kind);
     }
-    if (!changed && (attempts == 0 || attempts >= 5 || g_now < retry_at))
+    if (!changed && (lk_attempts == 0 || lk_attempts >= 5 || g_now < lk_retry_at))
         return;
     uintptr_t record = 0;
     logf("look: dress start index %d id %08x", index, look_id);
-    const bool taken = look_dress(look, &record);
+    const bool taken = look_dress(lk_look, &record);
     logf("look: dress done %s (record %p)", taken ? "taken" : "refused", reinterpret_cast<void*>(record));
     if (taken) {
-        attempts = 0;
-        retry_at = 0;
+        lk_attempts = 0;
+        lk_retry_at = 0;
     } else {
-        ++attempts;
-        retry_at = g_now + 1.0;
+        ++lk_attempts;
+        lk_retry_at = g_now + 1.0;
     }
 }
 
