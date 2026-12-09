@@ -18,6 +18,8 @@ int lk_attempts = 0;
 double lk_retry_at = 0;
 double lk_capture_at = 0;
 double lk_check_at = 0;
+bool lk_capture_look = false;  // wait for a just-dressed look to be visible before capturing it
+int lk_capture_tries = 0;
 bool lk_have = false;
 std::vector<Item> lk_items;   // what to keep on (the look with skip/add/glasses applied)
 std::vector<Item> lk_full;    // the whole look as it first went on
@@ -121,6 +123,7 @@ void look_forget()
     lk_retry_at = 0;
     lk_capture_at = 0;
     lk_check_at = 0;
+    lk_capture_look = false;
     lk_have = false;
     lk_items.clear();
 }
@@ -328,6 +331,31 @@ void looks_tick()
         lk_full.clear();
         logf("look: index %d kit %08x -> id %08x filed %08x kind %08x (outfit loaded)", index, kit, look_id, look_filed, look_kind);
     }
+    // The direct dress takes a frame or two to show. Capture the look only once it differs from the
+    // character's own snapshot, otherwise a stale capture makes the hold enforce the own look.
+    if (lk_capture_look && g_now >= lk_capture_at) {
+        const auto full = look_capture_full(player_ped());
+        if (!full.empty() && !look_same_items(full, lk_own_items)) {
+            lk_full = full;
+            lk_items = look_want();
+            lk_have = !lk_items.empty();
+            lk_capture_look = false;
+            lk_check_at = g_now + 0.5;
+            logf("look: applied %zu items: %s", lk_full.size(), dump(lk_full).c_str());
+            if (!look_same_items(lk_full, lk_items)) {
+                logf("look: keeping %zu items (skip/add/glasses) - dressing that list", lk_items.size());
+                dress(player_ped(), lk_items, "look: custom");
+                lk_check_at = g_now + 1.0;
+            }
+        } else {
+            ++lk_capture_tries;
+            if (lk_capture_tries > 15) {
+                lk_capture_look = false;
+                logf("look: the dress did not show on the ped - not holding it");
+            } else
+                lk_capture_at = g_now + 0.2;
+        }
+    }
     // Check the kept item list every half second; only a real difference triggers a dress, so the
     // look does not flicker while it is on. A skipped piece that the game put back also counts.
     bool force = false;
@@ -375,16 +403,12 @@ void looks_tick()
     if (taken) {
         lk_attempts = 0;
         lk_retry_at = 0;
-        lk_full = look_capture_full(player_ped());
-        lk_items = look_want();
-        lk_have = !lk_items.empty();
-        lk_check_at = g_now + 0.5;
-        logf("look: applied %zu items: %s", lk_full.size(), dump(lk_full).c_str());
-        if (!look_same_items(lk_full, lk_items)) {
-            logf("look: keeping %zu items (skip/add/glasses) - dressing that list", lk_items.size());
-            dress(player_ped(), lk_items, "look: custom");
-            lk_check_at = g_now + 1.0;
-        }
+        lk_capture_look = true;
+        lk_capture_at = g_now + 0.2;
+        lk_capture_tries = 0;
+        lk_have = false;
+        lk_full.clear();
+        lk_items.clear();
     } else {
         ++lk_attempts;
         lk_retry_at = g_now + 1.0;
