@@ -238,6 +238,24 @@ void look_piece_label(uint32_t h, char* out, size_t n)
     std::snprintf(out, n, "%08x  %s", h, k ? k : look_category_name(h));
 }
 
+// A one-argument item-database call, guarded so a wrong signature cannot take the game down.
+uint32_t look_call_item1(uint64_t hash, uint32_t arg, bool& ok)
+{
+    uint32_t out = 0;
+    ok = false;
+    __try {
+        vise::NativeCall nc{};
+        nc.push_u32(arg);
+        if (call(hash, nc)) {
+            out = static_cast<uint32_t>(nc.return_u64());
+            ok = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    return out;
+}
+
 // Experimental: ask the game's item database for the item's info (name/category/parent/
 // slots). Guarded by SEH; enabled with look_dump=1. The output buffer is logged as u32s so
 // the name field can be picked out and matched to the catalog names.
@@ -263,6 +281,13 @@ void look_probe_item_info()
         raised = true;
     }
     logf("look probe: item %08x FILLOUT_ITEM_INFO ok=%d raised=%d", h, ok ? 1 : 0, raised ? 1 : 0);
+
+    // Kit/item -> parent item key and category key. One argument each, guarded.
+    bool p_ok = false, c_ok = false;
+    const uint32_t parent = look_call_item1(0xE3D22B2FE484F784ULL, h, p_ok);  // _GET_ITEM_PARENT_KEY
+    const uint32_t cat = look_call_item1(0x84DF289BC5755C43ULL, h, c_ok);     // _GET_ITEM_CATEGORY
+    logf("look probe: item %08x parentKey=%08x ok=%d category=%08x ok=%d", h, parent, p_ok ? 1 : 0, cat, c_ok ? 1 : 0);
+
     if (raised)
         return;
     char line[700];
