@@ -1034,6 +1034,11 @@ struct Config {
     uint32_t source_kit = 0;
     bool source_clothes = false;  // with another person's look, hold their clothes on her too (off: her own wardrobe)
     uint64_t head_model = 0;      // "Head from": the head side of the look comes from this second person (0 = off)
+    // Phase 1 look spike: apply one of another person's looks directly (the PS look engine).
+    int look_mode = 0;            // 0 off, 1 apply look_source's look_index
+    uint64_t look_source = 0;     // person model hash
+    int look_index = 0;           // index into the person's outfit/look list
+    int look_dump = 0;            // 1: write every look of look_source to modmee_looks_<hash>.txt
 };
 Config g_cfg;
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0x95460BFDB3907738ull;  // cs_mandy
@@ -1102,7 +1107,13 @@ const char* DEFAULT_INI =
     "add=\n"
     "remove=\n"
     "keep=\n"
-    "skip=\n";
+    "skip=\n"
+    "# Phase 1 look spike: 1 applies look_source's look_index directly (enabled=0 required).\n"
+    "look_mode=0\n"
+    "look_source=0\n"
+    "look_index=0\n"
+    "# 1: write every look of look_source to modmee_looks_<hash>.txt\n"
+    "look_dump=0\n";
 
 void load_cfg(bool force)
 {
@@ -1162,6 +1173,10 @@ void load_cfg(bool force)
         else if (k == "source_kit") c.source_kit = static_cast<uint32_t>(parse_hex(v));
         else if (k == "source_clothes") c.source_clothes = on;
         else if (k == "head_model") c.head_model = parse_hex(v);  // experimental: "Head from"
+        else if (k == "look_mode") c.look_mode = atoi(v.c_str());
+        else if (k == "look_source") c.look_source = parse_hex(v);
+        else if (k == "look_index") c.look_index = std::max(0, atoi(v.c_str()));
+        else if (k == "look_dump") c.look_dump = on;
         else if (k == "stock") {
             c.stock.clear();
             each_token(v, [&](const std::string& t) { c.stock.insert(static_cast<uint32_t>(parse_hex(t))); });
@@ -1185,6 +1200,7 @@ void load_cfg(bool force)
     logf("config: enabled=%d body_meshes=%d shape=%d skip_noise=%d keep_unknown=%d apply_mode=%d period=%.2f capture_shape=%d add=%zu remove=%zu keep=%zu skip=%zu",
          g_cfg.enabled, g_cfg.body_meshes, g_cfg.shape, g_cfg.skip_noise, g_cfg.keep_unknown, g_cfg.apply_mode, g_cfg.period,
          g_cfg.capture_shape, g_cfg.add.size(), g_cfg.remove.size(), g_cfg.keep.size(), g_cfg.skip.size());
+    logf("config look: mode=%d source=%016llx index=%d dump=%d", g_cfg.look_mode, (unsigned long long)g_cfg.look_source, g_cfg.look_index, g_cfg.look_dump);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -3088,6 +3104,7 @@ void menu_shutdown()
 #include "jiggle.inc"
 #include "fit.inc"
 #include "other_look.inc"
+#include "looks.inc"
 #include "creator.inc"
 void VISE_CALL on_tick(void*, double dt)
 {
@@ -3164,6 +3181,7 @@ void VISE_CALL on_tick(void*, double dt)
     become_tick();
     cc_tick();
     ol_tick();  // Jason: a person's whole look
+    looks_tick();  // Phase 1: the direct look path (look_mode)
 
     // Hold the person's body every frame: the game writes its own values back when clothes change.
     if (g_shape_hold && g_cfg.shape && g_shape_ok) {

@@ -2,7 +2,7 @@ name: build-windows
 
 on:
   push:
-    branches: [build/phase0]
+    branches: [build/phase0, feature/looks]
   workflow_dispatch:
 
 permissions:
