@@ -152,7 +152,9 @@ void look_dump_source(uint64_t source, uint32_t lead_model_number)
     const uint32_t source_number = look_model_number(source_id);
     for (size_t i = 0; i < outfits.size(); ++i) {
         uint8_t look[16] = {};
+        logf("look dump: %zu default-look start model=%06x", i, source_number);
         look_default(source_number, static_cast<uint32_t>(i), look);
+        logf("look dump: %zu default-look done", i);
         const uint32_t id = static_cast<uint32_t>(look[0]) | (static_cast<uint32_t>(look[1]) << 8) | (static_cast<uint32_t>(look[2]) << 16) | (static_cast<uint32_t>(look[3]) << 24);
         const uint32_t filed = static_cast<uint32_t>(look[4]) | (static_cast<uint32_t>(look[5]) << 8) | (static_cast<uint32_t>(look[6]) << 16) | (static_cast<uint32_t>(look[7]) << 24);
         const uint32_t kind = static_cast<uint32_t>(look[8]) | (static_cast<uint32_t>(look[9]) << 8) | (static_cast<uint32_t>(look[10]) << 16) | (static_cast<uint32_t>(look[11]) << 24);
@@ -162,10 +164,12 @@ void look_dump_source(uint64_t source, uint32_t lead_model_number)
                 std::fprintf(f, "%zu %08x no-look\n", i, outfits[i].first);
             continue;
         }
-        if (lead_model_number)
-            look_ask_files(lead_model_number, look);  // pieces are read for a model's loaded look
+        // No ask_files in the dump: the first crash came after this addition. Read the
+        // pieces only; the apply path asks for files separately.
         std::vector<Item> pieces;
+        logf("look dump: %zu pieces start", i);
         const bool read = look_read_pieces(look, pieces);
+        logf("look dump: %zu pieces done read=%d n=%zu", i, read ? 1 : 0, pieces.size());
         const std::string text = read ? look_piece_text(pieces) : std::string("pieces-unread");
         if (f)
             std::fprintf(f, "%zu %08x %08x %08x %08x %zu %s\n", i, outfits[i].first, id, filed, kind, pieces.size(), text.c_str());
@@ -235,7 +239,9 @@ void looks_tick()
     const int index = std::clamp(g_cfg.look_index, 0, static_cast<int>(outfits.size()) - 1);
     const uint32_t source_number = look_model_number(source_id);
     uint8_t look[16] = {};
+    logf("look: default-look start model=%06x index=%d", source_number, index);
     look_default(source_number, static_cast<uint32_t>(index), look);
+    logf("look: default-look done");
     const uint32_t look_id = static_cast<uint32_t>(look[0]) | (static_cast<uint32_t>(look[1]) << 8) | (static_cast<uint32_t>(look[2]) << 16) | (static_cast<uint32_t>(look[3]) << 24);
     const uint32_t look_filed = static_cast<uint32_t>(look[4]) | (static_cast<uint32_t>(look[5]) << 8) | (static_cast<uint32_t>(look[6]) << 16) | (static_cast<uint32_t>(look[7]) << 24);
     const uint32_t look_kind = static_cast<uint32_t>(look[8]) | (static_cast<uint32_t>(look[9]) << 8) | (static_cast<uint32_t>(look[10]) << 16) | (static_cast<uint32_t>(look[11]) << 24);
@@ -243,7 +249,7 @@ void looks_tick()
         logf("look: index %d outfit %08x -> no look", index, outfits[index].first);
         return;
     }
-    const uint32_t lead_id = model_id_of(entity_model(player_ped()));
+    const uint32_t lead_id = model_id_of(g_lucia_model ? g_lucia_model : entity_model(player_ped()));
     const uint32_t lead_number = look_model_number(lead_id);
     if (g_cfg.look_dump && dumped != g_cfg.look_source) {
         dumped = g_cfg.look_source;
@@ -265,9 +271,13 @@ void looks_tick()
         return;
     }
 
+    logf("look: ask-files start lead=%06x", lead_number);
     look_ask_files(lead_number, look);
+    logf("look: ask-files done");
     std::vector<Item> pieces;
+    logf("look: read-pieces start");
     const bool read = look_read_pieces(look, pieces);
+    logf("look: read-pieces done read=%d n=%zu", read ? 1 : 0, pieces.size());
     if (changed) {
         logf("look: source %016llx id %06x, %zu outfits; index %d outfit %08x -> id %08x filed %08x kind %08x, %zu pieces%s", (unsigned long long)g_cfg.look_source,
              source_id, outfits.size(), index, outfits[index].first, look_id, look_filed, look_kind, pieces.size(), read ? "" : " (unread)");
@@ -276,7 +286,9 @@ void looks_tick()
     } else {
         logf("look: retry %d for index %d", attempts + 1, index);
     }
+    logf("look: dress start index=%d id=%08x kind=%08x", index, look_id, look_kind);
     const bool taken = look_dress(look);
+    logf("look: dress done %s", taken ? "taken" : "refused");
     logf("look: index %d (id %08x filed %08x kind %08x) dress %s", index, look_id, look_filed, look_kind, taken ? "taken" : "refused");
     if (taken) {
         attempts = 0;
