@@ -84,6 +84,22 @@ std::string look_piece_text(const std::vector<Item>& pieces)
     return s;
 }
 
+// The look bytes, not the outfit request IdOut: model_outfit_id's third word is the
+// request kind (ff030404), while the look's own kind is ff010404.  The game's default-look
+// routine takes the model number (id & NO_MODEL, as Protagonist Swap's lookup does).
+uint32_t look_model_number(uint32_t id)
+{
+    return id & 0x3FFFFFu;  // NO_MODEL, from wears.rs
+}
+
+void look_default(uint32_t model_number, uint32_t index, uint8_t* out)
+{
+    if (!g_base)
+        return;
+    auto f = reinterpret_cast<void (*)(uint8_t*, uint32_t, uint32_t)>(g_base + 0x05b56080);
+    f(out, model_number, index);
+}
+
 // The game's own routines that take a look and dress the player in it (from wears.rs).
 void look_ask_files(uint32_t model, const uint8_t* look)
 {
@@ -114,7 +130,7 @@ bool look_dress(const uint8_t* look)
 }
 
 // Writes every look of a person to modmee_looks_<model>.txt and logs the same lines.
-void look_dump_source(uint64_t source)
+void look_dump_source(uint64_t source, uint32_t lead_model_number)
 {
     const uint32_t source_id = model_id_of(source);
     if (source_id == INVALID_MODEL_ID) {
@@ -133,23 +149,28 @@ void look_dump_source(uint64_t source)
     if (f)
         std::fprintf(f, "# model %016llx id %06x, %zu outfits\n", (unsigned long long)source, source_id, outfits.size());
     logf("look dump: model %016llx id %06x, %zu outfits -> %ls", (unsigned long long)source, source_id, outfits.size(), file.c_str());
+    const uint32_t source_number = look_model_number(source_id);
     for (size_t i = 0; i < outfits.size(); ++i) {
-        IdOut o{};
-        if (!model_outfit_id(source_id, outfits[i].first, o)) {
-            logf("look dump: %zu outfit %08x -> no look id", i, outfits[i].first);
+        uint8_t look[16] = {};
+        look_default(source_number, static_cast<uint32_t>(i), look);
+        const uint32_t id = static_cast<uint32_t>(look[0]) | (static_cast<uint32_t>(look[1]) << 8) | (static_cast<uint32_t>(look[2]) << 16) | (static_cast<uint32_t>(look[3]) << 24);
+        const uint32_t filed = static_cast<uint32_t>(look[4]) | (static_cast<uint32_t>(look[5]) << 8) | (static_cast<uint32_t>(look[6]) << 16) | (static_cast<uint32_t>(look[7]) << 24);
+        const uint32_t kind = static_cast<uint32_t>(look[8]) | (static_cast<uint32_t>(look[9]) << 8) | (static_cast<uint32_t>(look[10]) << 16) | (static_cast<uint32_t>(look[11]) << 24);
+        if (id == 0) {
+            logf("look dump: %zu outfit %08x -> no look", i, outfits[i].first);
             if (f)
-                std::fprintf(f, "%zu %08x no-id\n", i, outfits[i].first);
+                std::fprintf(f, "%zu %08x no-look\n", i, outfits[i].first);
             continue;
         }
-        uint8_t look[16] = {};
-        std::memcpy(look, o.v, 12);
+        if (lead_model_number)
+            look_ask_files(lead_model_number, look);  // pieces are read for a model's loaded look
         std::vector<Item> pieces;
         const bool read = look_read_pieces(look, pieces);
         const std::string text = read ? look_piece_text(pieces) : std::string("pieces-unread");
         if (f)
-            std::fprintf(f, "%zu %08x %08x %08x %08x %zu %s\n", i, outfits[i].first, o.v[0], o.v[1], o.v[2], pieces.size(), text.c_str());
-        logf("look dump: %zu outfit %08x -> id %08x filed %08x kind %08x, %zu pieces%s", i, outfits[i].first, o.v[0], o.v[1], o.v[2],
-             pieces.size(), read ? "" : " (unread)");
+            std::fprintf(f, "%zu %08x %08x %08x %08x %zu %s\n", i, outfits[i].first, id, filed, kind, pieces.size(), text.c_str());
+        logf("look dump: %zu outfit %08x -> id %08x filed %08x kind %08x, %zu pieces%s%s", i, outfits[i].first, id, filed, kind,
+             pieces.size(), read ? "" : " (unread)", id != outfits[i].first ? " (outfit id differs)" : "");
     }
     if (f)
         std::fclose(f);
@@ -199,19 +220,23 @@ void looks_tick()
         }
         return;
     }
-    if (g_cfg.look_dump && dumped != g_cfg.look_source) {
-        dumped = g_cfg.look_source;
-        look_dump_source(g_cfg.look_source);
-    }
-
     const int index = std::clamp(g_cfg.look_index, 0, static_cast<int>(outfits.size()) - 1);
-    IdOut o{};
-    if (!model_outfit_id(source_id, outfits[index].first, o)) {
-        logf("look: index %d outfit %08x -> no look id", index, outfits[index].first);
+    const uint32_t source_number = look_model_number(source_id);
+    uint8_t look[16] = {};
+    look_default(source_number, static_cast<uint32_t>(index), look);
+    const uint32_t look_id = static_cast<uint32_t>(look[0]) | (static_cast<uint32_t>(look[1]) << 8) | (static_cast<uint32_t>(look[2]) << 16) | (static_cast<uint32_t>(look[3]) << 24);
+    const uint32_t look_filed = static_cast<uint32_t>(look[4]) | (static_cast<uint32_t>(look[5]) << 8) | (static_cast<uint32_t>(look[6]) << 16) | (static_cast<uint32_t>(look[7]) << 24);
+    const uint32_t look_kind = static_cast<uint32_t>(look[8]) | (static_cast<uint32_t>(look[9]) << 8) | (static_cast<uint32_t>(look[10]) << 16) | (static_cast<uint32_t>(look[11]) << 24);
+    if (look_id == 0) {
+        logf("look: index %d outfit %08x -> no look", index, outfits[index].first);
         return;
     }
-    uint8_t look[16] = {};
-    std::memcpy(look, o.v, 12);
+    const uint32_t lead_id = model_id_of(entity_model(player_ped()));
+    const uint32_t lead_number = look_model_number(lead_id);
+    if (g_cfg.look_dump && dumped != g_cfg.look_source) {
+        dumped = g_cfg.look_source;
+        look_dump_source(g_cfg.look_source, lead_number);
+    }
     const bool changed = g_cfg.look_source != last_source || index != last_index || std::memcmp(look, last_look, 12) != 0;
     if (changed) {
         last_source = g_cfg.look_source;
@@ -223,25 +248,24 @@ void looks_tick()
     if (!changed && (attempts == 0 || attempts >= 5 || g_now < retry_at))
         return;
 
-    const uint32_t lead_model = model_id_of(entity_model(player_ped()));
-    if (lead_model == INVALID_MODEL_ID) {
+    if (lead_number == 0x3FFFFF) {
         logf("look: the player's model is not known yet; waiting");
         return;
     }
 
+    look_ask_files(lead_number, look);
     std::vector<Item> pieces;
     const bool read = look_read_pieces(look, pieces);
     if (changed) {
         logf("look: source %016llx id %06x, %zu outfits; index %d outfit %08x -> id %08x filed %08x kind %08x, %zu pieces%s", (unsigned long long)g_cfg.look_source,
-             source_id, outfits.size(), index, outfits[index].first, o.v[0], o.v[1], o.v[2], pieces.size(), read ? "" : " (unread)");
+             source_id, outfits.size(), index, outfits[index].first, look_id, look_filed, look_kind, pieces.size(), read ? "" : " (unread)");
         if (read)
             logf("look: pieces %s", look_piece_text(pieces).c_str());
     } else {
         logf("look: retry %d for index %d", attempts + 1, index);
     }
-    look_ask_files(lead_model, look);
     const bool taken = look_dress(look);
-    logf("look: index %d (id %08x filed %08x) dress %s", index, o.v[0], o.v[1], taken ? "taken" : "refused");
+    logf("look: index %d (id %08x filed %08x kind %08x) dress %s", index, look_id, look_filed, look_kind, taken ? "taken" : "refused");
     if (taken) {
         attempts = 0;
         retry_at = 0;
