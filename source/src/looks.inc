@@ -129,6 +129,42 @@ void looks_load_cancel()
     lk_wear_id = INVALID_MODEL_ID;
 }
 
+// A look picked in the F5 panel: set the direct path to this person/look and make it re-apply.
+void looks_pick(int index, uint64_t source)
+{
+    char b[16];
+    std::snprintf(b, sizeof b, "%d", index);
+    if (source) {
+        char h[24];
+        std::snprintf(h, sizeof h, "%016llx", (unsigned long long)source);
+        ini_set("look_source", h);
+        g_cfg.look_source = source;
+    }
+    ini_set("look_mode", "1");
+    ini_set("enabled", "0");
+    ini_set("look_index", b);
+    g_cfg.look_mode = 1;
+    g_cfg.enabled = false;
+    g_cfg.look_index = index;
+    look_forget();
+    lk_wear_word = 0;
+    lk_wear_id = INVALID_MODEL_ID;
+    logf("look: picked index %d of %016llx", index, (unsigned long long)g_cfg.look_source);
+}
+
+// The Looks page's "own look": stop the direct look and let the base put the character's own look back.
+void looks_off()
+{
+    ini_set("look_mode", "0");
+    g_cfg.look_mode = 0;
+    g_cfg.enabled = false;
+    look_forget();
+    lk_wear_word = 0;
+    lk_wear_id = INVALID_MODEL_ID;
+    g_was_enabled = true;
+    logf("look: off - the character's own look comes back");
+}
+
 void looks_tick()
 {
     looks_menu();

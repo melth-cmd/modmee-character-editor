@@ -1179,11 +1179,11 @@ void cc_meas_end(const char*) {}
 // ---- the pages and the keys (game thread) --------------------------------------------------------
 // The pages come in the order a character is made: pick a person to start from, shape the face, shape the body
 // (the whole body first, then part by part), clothes and motion, and the saved characters.
-enum CcPage { P_BODY = -1, P_PEOPLE = -2, P_FACE = -3, P_EXTRA = -4, P_SAVED = -5 };
+enum CcPage { P_BODY = -1, P_PEOPLE = -2, P_FACE = -3, P_EXTRA = -4, P_SAVED = -5, P_LOOKS = -6 };
 enum CcAct {
     A_NONE, A_SIZE, A_JG, A_CF, A_GN, A_FS, A_CTL, A_PAIR, A_FAT, A_MUSCLE,  // sliders
     A_MEASURE, A_RESET_ALL, A_NAKED, A_GLASSES, A_HEADFROM, A_FS_RESET, A_PERSON, A_OWN, A_NEAREST, A_FSEX, A_FAGE, A_FSKIN, A_RANDOM_PERSON,
-    A_RANDOM_BODY, A_RANDOM_FACE, A_RESET_BODY, A_SLOT_NEW, A_SLOT, A_READ_ALL, A_SEARCH
+    A_RANDOM_BODY, A_RANDOM_FACE, A_RESET_BODY, A_SLOT_NEW, A_SLOT, A_READ_ALL, A_SEARCH, A_LOOK, A_LOOK_OFF
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -1194,6 +1194,7 @@ struct CcState {
     uint32_t ver = 0, top = 0;
     std::string last_sig, search;
 } g_cc;
+uint64_t g_cc_looks_person = 0;  // the person whose looks the Looks page is showing
 struct CcKey {
     bool was = false;
     double since = 0, next = 0;
@@ -1451,6 +1452,7 @@ float cc_rand(float lo, float hi)
 std::vector<int> cc_pages()
 {
     std::vector<int> p{P_PEOPLE};
+    p.push_back(P_LOOKS);
     if (FS_N > 0)
         p.push_back(P_FACE);
     p.push_back(P_BODY);
@@ -1852,6 +1854,9 @@ void cc_build(CcView& v)
         if (pg == P_PEOPLE) {
             name = std::to_string(++step) + "  Pick a person";
             ch = cc_look_now() != -1;
+        } else if (pg == P_LOOKS) {
+            name = std::to_string(++step) + "  Looks";
+            ch = g_cfg.look_mode == 1;
         } else if (pg == P_FACE) {
             name = std::to_string(++step) + "  Face";
             for (int c = 0; c < FS_N; ++c)
@@ -1929,6 +1934,40 @@ void cc_build(CcView& v)
             cc_row(v, 6, g_people[i].second, A_PERSON, i, look == i ? "on now" : cc_head_now() == i ? "head on now" : cc_person_tags(i), look == i || cc_head_now() == i);
         if (ppl.empty())
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin'.");
+    } else if (g_cc.page == P_LOOKS) {
+        v.keys = "Up/Down choose   Enter: put this look on   PgUp/PgDn page   Esc or F5 close";
+        cc_row(v, 6, who + "'s own look", A_LOOK_OFF, 0, g_cfg.look_mode == 0 ? "on now" : "", g_cfg.look_mode == 0);
+        const uint64_t person = g_cfg.enabled && g_cfg.src_model ? g_cfg.src_model : g_cfg.look_source;
+        g_cc_looks_person = person;
+        if (!person) {
+            cc_row(v, 4, "Pick a person on the first page, or set look_source in the ini.");
+        } else {
+            std::string pname;
+            for (const auto& pp : g_people)
+                if (vise::game::model_hash64(pp.first.c_str()) == person) {
+                    pname = pp.second;
+                    break;
+                }
+            if (pname.empty()) {
+                snprintf(b, sizeof b, "%016llx", (unsigned long long)person);
+                pname = b;
+            }
+            static uint64_t lk_person = 0;
+            static std::vector<std::pair<uint32_t, bool>> lk_outfits;
+            if (lk_person != person) {
+                lk_person = person;
+                lk_outfits = model_outfits(person);
+            }
+            const auto& outfits = lk_outfits;
+            cc_row(v, 2, "Looks of " + pname + "   (" + std::to_string(outfits.size()) + ")");
+            if (outfits.empty())
+                cc_row(v, 4, "No looks were found for this person.");
+            for (size_t i = 0; i < outfits.size(); ++i) {
+                snprintf(b, sizeof b, "%08x", outfits[i].first);
+                const bool on = g_cfg.look_mode == 1 && g_cfg.look_source == person && g_cfg.look_index == static_cast<int>(i);
+                cc_row(v, 6, "Look " + std::to_string(i), A_LOOK, static_cast<int>(i), on ? "on now" : b, on);
+            }
+        }
     } else if (g_cc.page == P_BODY) {
         cc_row(v, 2, "The whole body");
         const float base = cc_size_base(), size = cc_size_now();
@@ -2219,6 +2258,12 @@ void cc_press(const CcRow& r, int chip)
             cc_pick_head(r.arg);
         else
             cc_pick_person(r.arg);
+        break;
+    case A_LOOK:
+        looks_pick(r.arg, g_cc_looks_person);
+        break;
+    case A_LOOK_OFF:
+        looks_off();
         break;
     case A_RANDOM_PERSON: {
         const auto ppl = cc_face_people();
