@@ -216,11 +216,105 @@ const char* look_known_name(uint32_t h)
     }
 }
 
+// The game's live outfit catalog: each entry carries the slot/tag hash of the part it goes on
+// (eyewear, hats, jewelry, pants, ...). Ported from VISE's scarlett_runtime (MIT; ACDevkit/
+// Kerosene wardrobe data). Only readability-checked reads; built once.
+struct LookRawOutfitCatalog {
+    uintptr_t vtable;
+    uint32_t capacity;
+    uint32_t count;
+    uintptr_t dense_array;
+    uint32_t swiss_groups_n;
+    uint32_t pad1c;
+    uintptr_t swiss_groups;
+    uint8_t is_ready;
+    uint8_t pad29[7];
+};
+static_assert(sizeof(LookRawOutfitCatalog) == 0x30u);
+
+const std::unordered_map<uint32_t, uint32_t>& look_live_tags()
+{
+    static std::unordered_map<uint32_t, uint32_t> map;
+    static bool built = false;
+    if (built)
+        return map;
+    built = true;
+    if (!g_base)
+        return map;
+    uint32_t count = 0;
+    uintptr_t ptr = 0;
+    if (!rd(g_base + 0x0AB566BCu, count) || count == 0 || count > 4)
+        return map;
+    if (!rd(g_base + 0x0AB566C0u, ptr) || ptr < 0x10000)
+        return map;
+    for (uint32_t body = 0; body < count; ++body) {
+        LookRawOutfitCatalog cat{};
+        if (!safe_read(ptr + static_cast<uintptr_t>(body) * sizeof cat, &cat, sizeof cat))
+            continue;
+        if (cat.is_ready != 1u || cat.swiss_groups < 0x10000u || cat.swiss_groups_n == 0u || cat.swiss_groups_n > 65536u ||
+            cat.dense_array < 0x10000u || cat.count == 0u)
+            continue;
+        for (uint32_t g = 0; g < cat.swiss_groups_n; ++g) {
+            const uintptr_t grp = cat.swiss_groups + static_cast<uintptr_t>(g) * 0xD0u;
+            uint8_t ctrl[16]{};
+            if (!safe_read(grp, ctrl, sizeof ctrl))
+                break;
+            for (size_t s = 0; s < 16; ++s) {
+                if (ctrl[s] >= 0x80u)
+                    continue;
+                uint32_t pair[2]{};
+                if (!safe_read(grp + 0x10u + s * 12u, pair, sizeof pair))
+                    continue;
+                const uint32_t h = pair[0];
+                const uint32_t idx = pair[1];
+                if (h == 0u || idx >= cat.count)
+                    continue;
+                uint32_t tag = 0;
+                if (rd(cat.dense_array + static_cast<uintptr_t>(idx) * 0x58u + 0x18u, tag) && tag != 0u)
+                    map.emplace(h, tag);
+            }
+        }
+    }
+    logf("look: live outfit catalog: %zu item slot tags", map.size());
+    return map;
+}
+
+const char* look_tag_name(uint32_t tag)
+{
+    static const std::pair<uint32_t, const char*> kTags[] = {
+        {vise::game::joaat32("eyewear"), "Eyewear"},
+        {vise::game::joaat32("hats"), "Hat/Headwear"},
+        {vise::game::joaat32("masks"), "Mask"},
+        {vise::game::joaat32("shirts"), "Shirt"},
+        {vise::game::joaat32("shirts_full"), "Full Shirt"},
+        {vise::game::joaat32("coats"), "Coat"},
+        {vise::game::joaat32("pants"), "Pants"},
+        {vise::game::joaat32("boots"), "Boots"},
+        {vise::game::joaat32("shoes"), "Shoes"},
+        {vise::game::joaat32("accessories"), "Accessories"},
+        {vise::game::joaat32("jewelry"), "Jewelry"},
+        {vise::game::joaat32("bags"), "Bag"},
+        {vise::game::joaat32("gloves"), "Gloves"},
+        {vise::game::joaat32("outfits"), "Outfit"},
+        {vise::game::joaat32("dresses"), "Dress"},
+        {vise::game::joaat32("skirts"), "Skirt"},
+    };
+    for (const auto& t : kTags)
+        if (t.first == tag)
+            return t.second;
+    return nullptr;
+}
+
 const char* look_category_name(uint32_t h)
 {
     const int sub = appear_sub(h);
     if (sub >= 0 && sub < 46)
         return zt::APPEAR_SUB_NAME[sub];
+    const auto& tags = look_live_tags();
+    if (const auto it = tags.find(h); it != tags.end()) {
+        if (const char* part = look_tag_name(it->second))
+            return part;
+    }
     if (in(zt::HEADS, h)) return "head";
     if (in(zt::BODY_UPPER, h)) return "torso";
     if (in(zt::BODY_LOWER, h)) return "legs";
@@ -235,7 +329,14 @@ const char* look_category_name(uint32_t h)
 void look_piece_label(uint32_t h, char* out, size_t n)
 {
     const char* k = look_known_name(h);
-    std::snprintf(out, n, "%08x  %s", h, k ? k : look_category_name(h));
+    const char* part = look_category_name(h);
+    const bool useful_part = part && std::strcmp(part, "other") != 0 && std::strcmp(part, "wardrobe") != 0 && std::strcmp(part, "clothing") != 0;
+    if (k && useful_part)
+        std::snprintf(out, n, "%s · %s (%08x)", part, k, h);
+    else if (k)
+        std::snprintf(out, n, "%s (%08x)", k, h);
+    else
+        std::snprintf(out, n, "%08x  %s", h, part);
 }
 
 // A one-argument item-database call, guarded so a wrong signature cannot take the game down.
