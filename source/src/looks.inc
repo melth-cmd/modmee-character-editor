@@ -202,6 +202,18 @@ void looks_tick()
     if (!g_cfg.look_source) {
         return;
     }
+    // Wait until the game has told us which story character is played; Phase 1 is Lucia-only
+    // (a female look on Jason's male skeleton is the known-bad case).
+    if (!g_who_played)
+        return;
+    if (g_who_played != PERSCHAR_LUCIA) {
+        static uint32_t said_who = 0;
+        if (said_who != g_who_played) {
+            said_who = g_who_played;
+            logf("look: played character %08x is not Lucia - Phase 1 is Lucia-only; skipped", g_who_played);
+        }
+        return;
+    }
     const uint32_t source_id = model_id_of(g_cfg.look_source);
     if (source_id == INVALID_MODEL_ID) {
         static uint64_t said = 0;
