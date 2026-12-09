@@ -1183,7 +1183,7 @@ enum CcPage { P_BODY = -1, P_PEOPLE = -2, P_FACE = -3, P_EXTRA = -4, P_SAVED = -
 enum CcAct {
     A_NONE, A_SIZE, A_JG, A_CF, A_GN, A_FS, A_CTL, A_PAIR, A_FAT, A_MUSCLE,  // sliders
     A_MEASURE, A_RESET_ALL, A_NAKED, A_GLASSES, A_HEADFROM, A_FS_RESET, A_PERSON, A_OWN, A_NEAREST, A_FSEX, A_FAGE, A_FSKIN, A_RANDOM_PERSON,
-    A_RANDOM_BODY, A_RANDOM_FACE, A_RESET_BODY, A_SLOT_NEW, A_SLOT, A_READ_ALL, A_SEARCH, A_LOOK, A_LOOK_OFF
+    A_RANDOM_BODY, A_RANDOM_FACE, A_RESET_BODY, A_SLOT_NEW, A_SLOT, A_READ_ALL, A_SEARCH, A_LOOK, A_LOOK_OFF, A_LOOK_PIECE
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -1967,6 +1967,15 @@ void cc_build(CcView& v)
                 const bool on = g_cfg.look_mode == 1 && g_cfg.look_source == person && g_cfg.look_index == static_cast<int>(i);
                 cc_row(v, 6, "Look " + std::to_string(i), A_LOOK, static_cast<int>(i), on ? "on now" : b, on);
             }
+            if (looks_piece_count() > 0) {
+                cc_row(v, 2, "Pieces of this look (click one to leave it out)");
+                for (int i = 0; i < looks_piece_count(); ++i) {
+                    const uint32_t ph = looks_piece_hash(i);
+                    snprintf(b, sizeof b, "%08x  %s", ph, flags_of(ph).c_str());
+                    const bool off = looks_piece_skipped(i);
+                    cc_row(v, 6, b, A_LOOK_PIECE, i, off ? "left out (click to put back)" : "", off);
+                }
+            }
         }
     } else if (g_cc.page == P_BODY) {
         cc_row(v, 2, "The whole body");
@@ -2264,6 +2273,9 @@ void cc_press(const CcRow& r, int chip)
         break;
     case A_LOOK_OFF:
         looks_off();
+        break;
+    case A_LOOK_PIECE:
+        looks_toggle_piece(r.arg);
         break;
     case A_RANDOM_PERSON: {
         const auto ppl = cc_face_people();

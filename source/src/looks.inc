@@ -182,6 +182,40 @@ std::vector<Item> look_want()
     return w;
 }
 
+void look_apply_kept()
+{
+    lk_items = look_want();
+    lk_have = !lk_items.empty();
+    lk_check_at = g_now + 1.0;
+    if (!lk_items.empty())
+        dress(player_ped(), lk_items, "look: custom");
+}
+
+int looks_piece_count() { return static_cast<int>(lk_full.size()); }
+uint32_t looks_piece_hash(int i) { return i >= 0 && i < static_cast<int>(lk_full.size()) ? lk_full[i].h : 0; }
+bool looks_piece_skipped(int i) { return i >= 0 && i < static_cast<int>(lk_full.size()) && g_cfg.skip.count(lk_full[i].h) != 0; }
+
+// A piece clicked on the Looks page: leave it out of the look, or put it back.
+void looks_toggle_piece(int i)
+{
+    if (i < 0 || i >= static_cast<int>(lk_full.size()))
+        return;
+    const uint32_t h = lk_full[i].h;
+    if (g_cfg.skip.count(h))
+        g_cfg.skip.erase(h);
+    else
+        g_cfg.skip.insert(h);
+    std::string s;
+    for (uint32_t x : g_cfg.skip) {
+        char b[16];
+        std::snprintf(b, sizeof b, "%08x,", x);
+        s += b;
+    }
+    ini_set("skip", s);
+    logf("look: piece %08x %s", h, g_cfg.skip.count(h) ? "left out" : "back in");
+    look_apply_kept();
+}
+
 // A load tears the ped's clothes away and drops the outfit request: apply the look again after it.
 void looks_load_cancel()
 {
