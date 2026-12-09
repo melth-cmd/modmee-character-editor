@@ -191,6 +191,90 @@ void look_apply_kept()
         dress(player_ped(), lk_items, "look: custom");
 }
 
+// A known item (the user's A/B labels), else the category the game's own tables give it.
+const char* look_known_name(uint32_t h)
+{
+    switch (h) {
+    case 0x25F7F467: return "arm bracelet";
+    case 0x614A8CEF: return "fake nails";
+    case 0x96BE1377: return "necklace/choker";
+    case 0xC679FDE8: return "shorts";
+    case 0x4D156356: return "fake lashes";
+    case 0x1E21FAA6: return "hair style";
+    case 0x740E5646: return "sunglasses";
+    case 0x2BEF8F94: return "shoes";
+    case 0x0E906361: return "torso";
+    case 0x322B75C7: return "legs";
+    case 0xD8E95667: return "eyes";
+    case 0xE76EE9CC: return "head";
+    case 0x9A20772D: return "teeth";
+    case 0xB233FC57: return "eyebrow liner";
+    case 0x85DE0416: return "freckles/moles";
+    case 0x9349B1D7: return "lower-body tattoos";
+    case 0x56C8472F: return "upper-body tattoos";
+    default: return nullptr;
+    }
+}
+
+const char* look_category_name(uint32_t h)
+{
+    const int sub = appear_sub(h);
+    if (sub >= 0 && sub < 46)
+        return zt::APPEAR_SUB_NAME[sub];
+    if (in(zt::HEADS, h)) return "head";
+    if (in(zt::BODY_UPPER, h)) return "torso";
+    if (in(zt::BODY_LOWER, h)) return "legs";
+    if (in(zt::CLOTHING, h)) return "clothing";
+    if (in(zt::WARDROBE, h)) return "wardrobe";
+    if (in(zt::BOTTOMS, h)) return "bottoms";
+    if (in(zt::PUBIC, h)) return "pubic";
+    if (in(zt::BARE_LAYERS, h)) return "bare layer";
+    return "other";
+}
+
+void look_piece_label(uint32_t h, char* out, size_t n)
+{
+    const char* k = look_known_name(h);
+    std::snprintf(out, n, "%08x  %s", h, k ? k : look_category_name(h));
+}
+
+// Experimental: ask the game's item database for the item's info (name/category/parent/
+// slots). Guarded by SEH; enabled with look_dump=1. The output buffer is logged as u32s so
+// the name field can be picked out and matched to the catalog names.
+void look_probe_item_info()
+{
+    if (!g_cfg.look_dump || lk_full.empty())
+        return;
+    static bool done = false;
+    if (done)
+        return;
+    done = true;
+    const uint32_t h = lk_full[0].h;
+    static uint8_t buf[0x200];
+    std::memset(buf, 0, sizeof buf);
+    bool ok = false, raised = false;
+    __try {
+        vise::NativeCall nc{};
+        nc.push_u32(h);
+        nc.push_u64(reinterpret_cast<uint64_t>(buf));
+        nc.push_i32(static_cast<int32_t>(sizeof buf));
+        ok = call(0x4023EC4D016F5443ULL, nc) && nc.return_bool();  // ITEMDATABASE_FILLOUT_ITEM_INFO
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        raised = true;
+    }
+    logf("look probe: item %08x FILLOUT_ITEM_INFO ok=%d raised=%d", h, ok ? 1 : 0, raised ? 1 : 0);
+    if (raised)
+        return;
+    char line[700];
+    int pos = 0;
+    for (int i = 0; i < 64 && pos < 620; ++i) {
+        uint32_t v = 0;
+        std::memcpy(&v, buf + i * 4, 4);
+        pos += std::snprintf(line + pos, sizeof line - pos, "%08x ", v);
+    }
+    logf("look probe: %s", line);
+}
+
 int looks_piece_count() { return static_cast<int>(lk_full.size()); }
 uint32_t looks_piece_hash(int i) { return i >= 0 && i < static_cast<int>(lk_full.size()) ? lk_full[i].h : 0; }
 bool looks_piece_skipped(int i) { return i >= 0 && i < static_cast<int>(lk_full.size()) && g_cfg.skip.count(lk_full[i].h) != 0; }
@@ -376,6 +460,7 @@ void looks_tick()
             lk_capture_look = false;
             lk_check_at = g_now + 0.5;
             logf("look: applied %zu items: %s", lk_full.size(), dump(lk_full).c_str());
+            look_probe_item_info();
             if (!look_same_items(lk_full, lk_items)) {
                 logf("look: keeping %zu items (skip/add/glasses) - dressing that list", lk_items.size());
                 dress(player_ped(), lk_items, "look: custom");

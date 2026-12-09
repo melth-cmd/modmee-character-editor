@@ -1971,9 +1971,10 @@ void cc_build(CcView& v)
                 cc_row(v, 2, "Pieces of this look (click one to leave it out)");
                 for (int i = 0; i < looks_piece_count(); ++i) {
                     const uint32_t ph = looks_piece_hash(i);
-                    snprintf(b, sizeof b, "%08x  %s", ph, flags_of(ph).c_str());
+                    char lab[96];
+                    look_piece_label(ph, lab, sizeof lab);
                     const bool off = looks_piece_skipped(i);
-                    cc_row(v, 6, b, A_LOOK_PIECE, i, off ? "left out (click to put back)" : "", off);
+                    cc_row(v, 6, lab, A_LOOK_PIECE, i, off ? "left out (click to put back)" : "", off);
                 }
             }
         }
