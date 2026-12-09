@@ -216,105 +216,11 @@ const char* look_known_name(uint32_t h)
     }
 }
 
-// The game's live outfit catalog: each entry carries the slot/tag hash of the part it goes on
-// (eyewear, hats, jewelry, pants, ...). Ported from VISE's scarlett_runtime (MIT; ACDevkit/
-// Kerosene wardrobe data). Only readability-checked reads; built once.
-struct LookRawOutfitCatalog {
-    uintptr_t vtable;
-    uint32_t capacity;
-    uint32_t count;
-    uintptr_t dense_array;
-    uint32_t swiss_groups_n;
-    uint32_t pad1c;
-    uintptr_t swiss_groups;
-    uint8_t is_ready;
-    uint8_t pad29[7];
-};
-static_assert(sizeof(LookRawOutfitCatalog) == 0x30u);
-
-const std::unordered_map<uint32_t, uint32_t>& look_live_tags()
-{
-    static std::unordered_map<uint32_t, uint32_t> map;
-    static bool built = false;
-    if (built)
-        return map;
-    built = true;
-    if (!g_base)
-        return map;
-    uint32_t count = 0;
-    uintptr_t ptr = 0;
-    if (!rd(g_base + 0x0AB566BCu, count) || count == 0 || count > 4)
-        return map;
-    if (!rd(g_base + 0x0AB566C0u, ptr) || ptr < 0x10000)
-        return map;
-    for (uint32_t body = 0; body < count; ++body) {
-        LookRawOutfitCatalog cat{};
-        if (!safe_read(ptr + static_cast<uintptr_t>(body) * sizeof cat, &cat, sizeof cat))
-            continue;
-        if (cat.is_ready != 1u || cat.swiss_groups < 0x10000u || cat.swiss_groups_n == 0u || cat.swiss_groups_n > 65536u ||
-            cat.dense_array < 0x10000u || cat.count == 0u)
-            continue;
-        for (uint32_t g = 0; g < cat.swiss_groups_n; ++g) {
-            const uintptr_t grp = cat.swiss_groups + static_cast<uintptr_t>(g) * 0xD0u;
-            uint8_t ctrl[16]{};
-            if (!safe_read(grp, ctrl, sizeof ctrl))
-                break;
-            for (size_t s = 0; s < 16; ++s) {
-                if (ctrl[s] >= 0x80u)
-                    continue;
-                uint32_t pair[2]{};
-                if (!safe_read(grp + 0x10u + s * 12u, pair, sizeof pair))
-                    continue;
-                const uint32_t h = pair[0];
-                const uint32_t idx = pair[1];
-                if (h == 0u || idx >= cat.count)
-                    continue;
-                uint32_t tag = 0;
-                if (rd(cat.dense_array + static_cast<uintptr_t>(idx) * 0x58u + 0x18u, tag) && tag != 0u)
-                    map.emplace(h, tag);
-            }
-        }
-    }
-    logf("look: live outfit catalog: %zu item slot tags", map.size());
-    return map;
-}
-
-const char* look_tag_name(uint32_t tag)
-{
-    static const std::pair<uint32_t, const char*> kTags[] = {
-        {vise::game::joaat32("eyewear"), "Eyewear"},
-        {vise::game::joaat32("hats"), "Hat/Headwear"},
-        {vise::game::joaat32("masks"), "Mask"},
-        {vise::game::joaat32("shirts"), "Shirt"},
-        {vise::game::joaat32("shirts_full"), "Full Shirt"},
-        {vise::game::joaat32("coats"), "Coat"},
-        {vise::game::joaat32("pants"), "Pants"},
-        {vise::game::joaat32("boots"), "Boots"},
-        {vise::game::joaat32("shoes"), "Shoes"},
-        {vise::game::joaat32("accessories"), "Accessories"},
-        {vise::game::joaat32("jewelry"), "Jewelry"},
-        {vise::game::joaat32("bags"), "Bag"},
-        {vise::game::joaat32("gloves"), "Gloves"},
-        {vise::game::joaat32("outfits"), "Outfit"},
-        {vise::game::joaat32("dresses"), "Dress"},
-        {vise::game::joaat32("skirts"), "Skirt"},
-    };
-    for (const auto& t : kTags)
-        if (t.first == tag)
-            return t.second;
-    return nullptr;
-}
-
 const char* look_category_name(uint32_t h)
 {
     const int sub = appear_sub(h);
     if (sub >= 0 && sub < 46)
         return zt::APPEAR_SUB_NAME[sub];
-    const auto& tags = look_live_tags();
-    if (const auto it = tags.find(h); it != tags.end()) {
-        if (const char* part = look_tag_name(it->second))
-            return part;
-    }
     if (in(zt::HEADS, h)) return "head";
     if (in(zt::BODY_UPPER, h)) return "torso";
     if (in(zt::BODY_LOWER, h)) return "legs";
@@ -326,79 +232,16 @@ const char* look_category_name(uint32_t h)
     return "other";
 }
 
+// The Pieces row: the known name (the user's labels) and the hash. The hash is a component
+// (a piece on the model); the second number the game stores with it is the wardrobe it came
+// from. Neither is a shop/inventory item, so no game name exists for the piece itself.
 void look_piece_label(uint32_t h, char* out, size_t n)
 {
     const char* k = look_known_name(h);
-    const char* part = look_category_name(h);
-    const bool useful_part = part && std::strcmp(part, "other") != 0 && std::strcmp(part, "wardrobe") != 0 && std::strcmp(part, "clothing") != 0;
-    if (k && useful_part)
-        std::snprintf(out, n, "%s · %s (%08x)", part, k, h);
-    else if (k)
+    if (k)
         std::snprintf(out, n, "%s (%08x)", k, h);
     else
-        std::snprintf(out, n, "%08x  %s", h, part);
-}
-
-// A one-argument item-database call, guarded so a wrong signature cannot take the game down.
-uint32_t look_call_item1(uint64_t hash, uint32_t arg, bool& ok)
-{
-    uint32_t out = 0;
-    ok = false;
-    __try {
-        vise::NativeCall nc{};
-        nc.push_u32(arg);
-        if (call(hash, nc)) {
-            out = static_cast<uint32_t>(nc.return_u64());
-            ok = true;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        ok = false;
-    }
-    return out;
-}
-
-// Experimental: ask the game's item database for the item's info (name/category/parent/
-// slots). Guarded by SEH; enabled with look_dump=1. The output buffer is logged as u32s so
-// the name field can be picked out and matched to the catalog names.
-void look_probe_item_info()
-{
-    if (!g_cfg.look_dump || lk_full.empty())
-        return;
-    static bool done = false;
-    if (done)
-        return;
-    done = true;
-    const uint32_t h = lk_full[0].h;
-    static uint8_t buf[0x200];
-    std::memset(buf, 0, sizeof buf);
-    bool ok = false, raised = false;
-    __try {
-        vise::NativeCall nc{};
-        nc.push_u32(h);
-        nc.push_u64(reinterpret_cast<uint64_t>(buf));
-        nc.push_i32(static_cast<int32_t>(sizeof buf));
-        ok = call(0x4023EC4D016F5443ULL, nc) && nc.return_bool();  // ITEMDATABASE_FILLOUT_ITEM_INFO
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        raised = true;
-    }
-    logf("look probe: item %08x FILLOUT_ITEM_INFO ok=%d raised=%d", h, ok ? 1 : 0, raised ? 1 : 0);
-
-    // Kit/item -> parent item key and category key. One argument each, guarded.
-    bool p_ok = false, c_ok = false;
-    const uint32_t parent = look_call_item1(0xE3D22B2FE484F784ULL, h, p_ok);  // _GET_ITEM_PARENT_KEY
-    const uint32_t cat = look_call_item1(0x84DF289BC5755C43ULL, h, c_ok);     // _GET_ITEM_CATEGORY
-    logf("look probe: item %08x parentKey=%08x ok=%d category=%08x ok=%d", h, parent, p_ok ? 1 : 0, cat, c_ok ? 1 : 0);
-
-    if (raised)
-        return;
-    char line[700];
-    int pos = 0;
-    for (int i = 0; i < 64 && pos < 620; ++i) {
-        uint32_t v = 0;
-        std::memcpy(&v, buf + i * 4, 4);
-        pos += std::snprintf(line + pos, sizeof line - pos, "%08x ", v);
-    }
-    logf("look probe: %s", line);
+        std::snprintf(out, n, "%08x  %s", h, look_category_name(h));
 }
 
 int looks_piece_count() { return static_cast<int>(lk_full.size()); }
@@ -586,7 +429,6 @@ void looks_tick()
             lk_capture_look = false;
             lk_check_at = g_now + 0.5;
             logf("look: applied %zu items: %s", lk_full.size(), dump(lk_full).c_str());
-            look_probe_item_info();
             if (!look_same_items(lk_full, lk_items)) {
                 logf("look: keeping %zu items (skip/add/glasses) - dressing that list", lk_items.size());
                 dress(player_ped(), lk_items, "look: custom");
