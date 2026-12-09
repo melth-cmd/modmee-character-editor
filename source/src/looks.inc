@@ -20,6 +20,9 @@ double lk_capture_at = 0;
 double lk_check_at = 0;
 bool lk_have = false;
 std::vector<Item> lk_items;
+std::vector<Item> lk_own_items;  // the character's own outfit + appearance, saved before the look went on
+bool lk_own_valid = false;
+bool lk_need_own = true;         // capture it before the next direct dress (start, after a load)
 uint16_t lk_wear_word = 0;
 uint32_t lk_wear_id = INVALID_MODEL_ID;
 uint64_t lk_said_missing = 0;
@@ -121,12 +124,38 @@ void look_forget()
     lk_items.clear();
 }
 
+// The full outfit of a ped: the outfit collection plus its appearance items (hair, make-up, ...).
+std::vector<Item> look_capture_full(vise::NativeHandle ped)
+{
+    std::vector<Item> all;
+    uint32_t c = coll_new();
+    if (coll_valid(c)) {
+        if (coll_capture(c, ped))
+            all = coll_items(c);
+        coll_release(c);
+    }
+    c = coll_new();
+    if (coll_valid(c)) {
+        if (coll_capture_appearance(c, ped)) {
+            const auto app = coll_items(c);
+            for (const auto& i : app)
+                if (!contains(all, i.h))
+                    all.push_back(i);
+        }
+        coll_release(c);
+    }
+    return all;
+}
+
 // A load tears the ped's clothes away and drops the outfit request: apply the look again after it.
 void looks_load_cancel()
 {
     look_forget();
     lk_wear_word = 0;
     lk_wear_id = INVALID_MODEL_ID;
+    lk_own_valid = false;
+    lk_own_items.clear();
+    lk_need_own = true;  // the loaded save's own outfit is captured before the look goes on again
 }
 
 // A look picked in the F5 panel: set the direct path to this person/look and make it re-apply.
@@ -152,17 +181,23 @@ void looks_pick(int index, uint64_t source)
     logf("look: picked index %d of %016llx", index, (unsigned long long)g_cfg.look_source);
 }
 
-// The Looks page's "own look": stop the direct look and let the base put the character's own look back.
+// The Looks page's "own look": stop the direct look and put the character's own outfit and
+// appearance back from the snapshot taken before the look went on.
 void looks_off()
 {
     ini_set("look_mode", "0");
     g_cfg.look_mode = 0;
     g_cfg.enabled = false;
+    g_was_enabled = false;  // the base's own-look path would keep pieces of the look (wearables)
     look_forget();
     lk_wear_word = 0;
     lk_wear_id = INVALID_MODEL_ID;
-    g_was_enabled = true;
-    logf("look: off - the character's own look comes back");
+    if (lk_own_valid && !lk_own_items.empty()) {
+        dress(player_ped(), lk_own_items, "look: own look");
+        logf("look: off - the character's own look is put back (%zu items)", lk_own_items.size());
+    } else {
+        logf("look: off - no own look was saved yet");
+    }
 }
 
 void looks_tick()
@@ -286,6 +321,12 @@ void looks_tick()
     }
     if (!changed && !force && (lk_attempts == 0 || lk_attempts >= 5 || g_now < lk_retry_at))
         return;
+    if (lk_need_own) {
+        lk_own_items = look_capture_full(player_ped());
+        lk_own_valid = !lk_own_items.empty();
+        lk_need_own = false;
+        logf("look: saved the character's own %zu items (outfit and appearance) to put back later", lk_own_items.size());
+    }
     uintptr_t record = 0;
     logf("look: dress start index %d id %08x%s", index, look_id, force && !changed ? " (restore)" : "");
     const bool taken = look_dress(lk_look, &record);
