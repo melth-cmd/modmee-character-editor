@@ -106,7 +106,9 @@ void look_ask_files(uint32_t model, const uint8_t* look)
     if (!g_base)
         return;
     auto load = reinterpret_cast<void (*)(uint8_t*, uint32_t, const uint8_t*, uint8_t)>(g_base + 0x05bafa20);
-    uint8_t out[0x40] = {};
+    // The game keeps the output buffer; a stack buffer dangles after the call and crashes.
+    static uint8_t out[0x40];
+    std::memset(out, 0, sizeof out);
     load(out, model, look, 1);
 }
 
@@ -277,8 +279,11 @@ void looks_tick()
         return;
     }
 
+    // ask_files/dress may keep the look pointer: pass a buffer that lives for the session.
+    static uint8_t held[16];
+    std::memcpy(held, look, 12);
     logf("look: ask-files start lead=%06x", lead_number);
-    look_ask_files(lead_number, look);
+    look_ask_files(lead_number, held);
     logf("look: ask-files done");
     std::vector<Item> pieces;
     logf("look: read-pieces start");
@@ -293,7 +298,7 @@ void looks_tick()
         logf("look: retry %d for index %d", attempts + 1, index);
     }
     logf("look: dress start index=%d id=%08x kind=%08x", index, look_id, look_kind);
-    const bool taken = look_dress(look);
+    const bool taken = look_dress(held);
     logf("look: dress done %s", taken ? "taken" : "refused");
     logf("look: index %d (id %08x filed %08x kind %08x) dress %s", index, look_id, look_filed, look_kind, taken ? "taken" : "refused");
     if (taken) {
