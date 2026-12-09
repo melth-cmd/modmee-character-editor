@@ -15,8 +15,10 @@ uint64_t lk_source = 0;
 int lk_index = -1;
 int lk_attempts = 0;
 double lk_retry_at = 0;
-double lk_hold_at = 0;
-double lk_hold_log = 0;
+double lk_capture_at = 0;
+double lk_check_at = 0;
+bool lk_have = false;
+std::vector<Item> lk_items;
 uint16_t lk_wear_word = 0;
 uint32_t lk_wear_id = INVALID_MODEL_ID;
 uint64_t lk_said_missing = 0;
@@ -64,7 +66,10 @@ void look_forget()
     lk_index = -1;
     lk_attempts = 0;
     lk_retry_at = 0;
-    lk_hold_at = 0;
+    lk_capture_at = 0;
+    lk_check_at = 0;
+    lk_have = false;
+    lk_items.clear();
 }
 
 // A load tears the ped's clothes away and drops the outfit request: apply the look again after it.
@@ -150,31 +155,51 @@ void looks_tick()
         lk_index = index;
         lk_attempts = 0;
         lk_retry_at = 0;
-        lk_hold_at = 0;
+        lk_capture_at = 0;
+        lk_check_at = 0;
+        lk_have = false;
+        lk_items.clear();
         logf("look: index %d kit %08x -> id %08x filed %08x kind %08x (outfit loaded)", index, kit, look_id, look_filed, look_kind);
     }
-    // The game re-dresses the ped on a cutscene/control change and after a save load: put the look
-    // back on once a second even when it was already taken.
-    const bool hold = lk_index >= 0 && g_now >= lk_hold_at;
-    if (!changed && !hold && (lk_attempts == 0 || lk_attempts >= 5 || g_now < lk_retry_at))
+    // What actually went on after the dress is the look to hold. It is captured once and checked
+    // every half second; only pieces that are gone trigger another dress, so the look does not
+    // flicker while it is still on.
+    if (!lk_have && lk_capture_at > 0 && g_now >= lk_capture_at) {
+        lk_items = capture(player_ped());
+        lk_have = !lk_items.empty();
+        lk_capture_at = lk_have ? 0 : g_now + 0.2;
+        if (lk_have)
+            logf("look: holding the %zu items that went on", lk_items.size());
+    }
+    bool force = false;
+    if (lk_have && g_now >= lk_check_at) {
+        lk_check_at = g_now + 0.5;
+        const auto now = capture(player_ped());
+        int missing = 0;
+        for (const auto& w : lk_items)
+            if (!contains(now, w.h))
+                ++missing;
+        if (missing > 0) {
+            force = true;
+            logf("look: the game took %d of the look's %zu pieces off - putting the look back", missing, lk_items.size());
+        }
+    }
+    if (!changed && !force && (lk_attempts == 0 || lk_attempts >= 5 || g_now < lk_retry_at))
         return;
-    const bool say = changed || g_now - lk_hold_log > 5.0;
     uintptr_t record = 0;
-    if (say)
-        logf("look: dress start index %d id %08x%s", index, look_id, changed ? "" : " (hold)");
+    logf("look: dress start index %d id %08x%s", index, look_id, force && !changed ? " (restore)" : "");
     const bool taken = look_dress(lk_look, &record);
-    if (say)
-        logf("look: dress done %s (record %p)%s", taken ? "taken" : "refused", reinterpret_cast<void*>(record), changed ? "" : " [hold]");
-    if (taken || say)
-        lk_hold_log = g_now;
+    logf("look: dress done %s (record %p)%s", taken ? "taken" : "refused", reinterpret_cast<void*>(record), force && !changed ? " [restore]" : "");
     if (taken) {
         lk_attempts = 0;
         lk_retry_at = 0;
-        lk_hold_at = g_now + 1.0;  // check again in a second: the game may put its own clothes back
+        lk_items = capture(player_ped());
+        lk_have = !lk_items.empty();
+        lk_capture_at = lk_have ? 0 : g_now + 0.2;
+        lk_check_at = g_now + 0.5;
     } else {
         ++lk_attempts;
         lk_retry_at = g_now + 1.0;
-        lk_hold_at = g_now + 1.0;
     }
 }
 
