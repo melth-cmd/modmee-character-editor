@@ -1036,6 +1036,11 @@ struct Config {
     uint32_t source_kit = 0;
     bool source_clothes = false;  // with another person's look, hold their clothes on her too (off: her own wardrobe)
     uint64_t head_model = 0;      // "Head from": the head side of the look comes from this second person (0 = off)
+    // Direct look apply (looks.inc): take a model's look by index instead of the whole person.
+    int look_mode = 0;
+    uint64_t look_source = 0;
+    int look_index = 0;
+    bool look_dump = false;
 };
 Config g_cfg;
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0x95460BFDB3907738ull;  // cs_mandy
@@ -1164,6 +1169,10 @@ void load_cfg(bool force)
         else if (k == "source_kit") c.source_kit = static_cast<uint32_t>(parse_hex(v));
         else if (k == "source_clothes") c.source_clothes = on;
         else if (k == "head_model") c.head_model = parse_hex(v);  // experimental: "Head from"
+        else if (k == "look_mode") c.look_mode = atoi(v.c_str());
+        else if (k == "look_source") c.look_source = parse_hex(v);
+        else if (k == "look_index") c.look_index = std::max(0, atoi(v.c_str()));
+        else if (k == "look_dump") c.look_dump = on;
         else if (k == "stock") {
             c.stock.clear();
             each_token(v, [&](const std::string& t) { c.stock.insert(static_cast<uint32_t>(parse_hex(t))); });
@@ -1187,6 +1196,8 @@ void load_cfg(bool force)
     logf("config: enabled=%d body_meshes=%d shape=%d skip_noise=%d keep_unknown=%d apply_mode=%d period=%.2f capture_shape=%d add=%zu remove=%zu keep=%zu skip=%zu",
          g_cfg.enabled, g_cfg.body_meshes, g_cfg.shape, g_cfg.skip_noise, g_cfg.keep_unknown, g_cfg.apply_mode, g_cfg.period,
          g_cfg.capture_shape, g_cfg.add.size(), g_cfg.remove.size(), g_cfg.keep.size(), g_cfg.skip.size());
+    logf("config look: mode=%d source=%016llx index=%d dump=%d", g_cfg.look_mode, (unsigned long long)g_cfg.look_source, g_cfg.look_index,
+         g_cfg.look_dump);
 }
 
 // ------------------------------------------------------------------------------------------------
