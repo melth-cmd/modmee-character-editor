@@ -3090,6 +3090,7 @@ void menu_shutdown()
 #include "jiggle.inc"
 #include "fit.inc"
 #include "other_look.inc"
+#include "looks.inc"
 #include "creator.inc"
 
 // A load tears the world down. A "become" swap that was mid-flight must not
@@ -3214,6 +3215,7 @@ void VISE_CALL on_tick(void*, double dt)
     become_tick();
     cc_tick();
     ol_tick();  // Jason: a person's whole look
+    looks_tick();  // direct look apply (look_mode), the dresser path
 
     // Hold the person's body every frame: the game writes its own values back when clothes change.
     if (g_shape_hold && g_cfg.shape && g_shape_ok) {
