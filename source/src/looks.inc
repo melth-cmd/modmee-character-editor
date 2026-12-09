@@ -19,7 +19,8 @@ double lk_retry_at = 0;
 double lk_capture_at = 0;
 double lk_check_at = 0;
 bool lk_have = false;
-std::vector<Item> lk_items;
+std::vector<Item> lk_items;   // what to keep on (the look with skip/add/glasses applied)
+std::vector<Item> lk_full;    // the whole look as it first went on
 std::vector<Item> lk_own_items;  // the character's own outfit + appearance, saved before the look went on
 bool lk_own_valid = false;
 bool lk_need_own = true;         // capture it before the next direct dress (start, after a load)
@@ -145,6 +146,37 @@ std::vector<Item> look_capture_full(vise::NativeHandle ped)
         coll_release(c);
     }
     return all;
+}
+
+bool look_same_items(const std::vector<Item>& a, const std::vector<Item>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (const auto& i : a)
+        if (!contains(b, i.h))
+            return false;
+    return true;
+}
+
+// The look plus the piece options Modmee already has: skip=, add=, glasses, body meshes, noise.
+std::vector<Item> look_want()
+{
+    std::vector<Item> w;
+    for (const auto& i : lk_full) {
+        if (g_cfg.skip.count(i.h))
+            continue;
+        if (!g_cfg.glasses && i.h == SRC_GLASSES)
+            continue;
+        if (g_cfg.skip_noise && i.h == SRC_NOISE_LAYER)
+            continue;
+        if (is_body_mesh(i.h) && !g_cfg.body_meshes)
+            continue;
+        w.push_back(i);
+    }
+    for (const auto& i : g_cfg.add)
+        if (!contains(w, i.h))
+            w.push_back(i);
+    return w;
 }
 
 // A load tears the ped's clothes away and drops the outfit request: apply the look again after it.
@@ -290,33 +322,28 @@ void looks_tick()
         lk_index = index;
         lk_attempts = 0;
         lk_retry_at = 0;
-        lk_capture_at = 0;
         lk_check_at = 0;
         lk_have = false;
         lk_items.clear();
+        lk_full.clear();
         logf("look: index %d kit %08x -> id %08x filed %08x kind %08x (outfit loaded)", index, kit, look_id, look_filed, look_kind);
     }
-    // What actually went on after the dress is the look to hold. It is captured once and checked
-    // every half second; only pieces that are gone trigger another dress, so the look does not
-    // flicker while it is still on.
-    if (!lk_have && lk_capture_at > 0 && g_now >= lk_capture_at) {
-        lk_items = capture(player_ped());
-        lk_have = !lk_items.empty();
-        lk_capture_at = lk_have ? 0 : g_now + 0.2;
-        if (lk_have)
-            logf("look: holding the %zu items that went on", lk_items.size());
-    }
+    // Check the kept item list every half second; only a real difference triggers a dress, so the
+    // look does not flicker while it is on. A skipped piece that the game put back also counts.
     bool force = false;
     if (lk_have && g_now >= lk_check_at) {
         lk_check_at = g_now + 0.5;
-        const auto now = capture(player_ped());
-        int missing = 0;
+        const auto now = look_capture_full(player_ped());
+        int missing = 0, extra = 0;
         for (const auto& w : lk_items)
             if (!contains(now, w.h))
                 ++missing;
-        if (missing > 0) {
+        for (const auto& n : now)
+            if (contains(lk_full, n.h) && !contains(lk_items, n.h))
+                ++extra;
+        if (missing > 0 || extra > 0) {
             force = true;
-            logf("look: the game took %d of the look's %zu pieces off - putting the look back", missing, lk_items.size());
+            logf("look: the game changed the look (%d missing, %d left out) - putting it back", missing, extra);
         }
     }
     if (!changed && !force && (lk_attempts == 0 || lk_attempts >= 5 || g_now < lk_retry_at))
@@ -327,17 +354,37 @@ void looks_tick()
         lk_need_own = false;
         logf("look: saved the character's own %zu items (outfit and appearance) to put back later", lk_own_items.size());
     }
+    if (force && !changed && !lk_items.empty()) {
+        // Put the item list back: this is what carries skip/add/glasses to a look already worn.
+        logf("look: putting the %zu kept items back", lk_items.size());
+        const bool ok = dress(player_ped(), lk_items, "look: hold");
+        lk_check_at = g_now + 1.0;
+        if (ok) {
+            lk_attempts = 0;
+            lk_retry_at = 0;
+        } else {
+            ++lk_attempts;
+            lk_retry_at = g_now + 1.0;
+        }
+        return;
+    }
     uintptr_t record = 0;
-    logf("look: dress start index %d id %08x%s", index, look_id, force && !changed ? " (restore)" : "");
+    logf("look: dress start index %d id %08x", index, look_id);
     const bool taken = look_dress(lk_look, &record);
-    logf("look: dress done %s (record %p)%s", taken ? "taken" : "refused", reinterpret_cast<void*>(record), force && !changed ? " [restore]" : "");
+    logf("look: dress done %s (record %p)", taken ? "taken" : "refused", reinterpret_cast<void*>(record));
     if (taken) {
         lk_attempts = 0;
         lk_retry_at = 0;
-        lk_items = capture(player_ped());
+        lk_full = look_capture_full(player_ped());
+        lk_items = look_want();
         lk_have = !lk_items.empty();
-        lk_capture_at = lk_have ? 0 : g_now + 0.2;
         lk_check_at = g_now + 0.5;
+        logf("look: applied %zu items: %s", lk_full.size(), dump(lk_full).c_str());
+        if (!look_same_items(lk_full, lk_items)) {
+            logf("look: keeping %zu items (skip/add/glasses) - dressing that list", lk_items.size());
+            dress(player_ped(), lk_items, "look: custom");
+            lk_check_at = g_now + 1.0;
+        }
     } else {
         ++lk_attempts;
         lk_retry_at = g_now + 1.0;
