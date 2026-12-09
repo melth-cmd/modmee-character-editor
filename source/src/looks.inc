@@ -7,6 +7,7 @@
 //   look_mode=1, look_source=<model hash>, look_index=<n>   (enabled must be 0)
 // ------------------------------------------------------------------------------------------------
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace {
@@ -23,6 +24,54 @@ uint16_t lk_wear_word = 0;
 uint32_t lk_wear_id = INVALID_MODEL_ID;
 uint64_t lk_said_missing = 0;
 uint8_t lk_look[16] = {};
+std::atomic<int> lk_pick{-1};
+
+struct LookMenuState {
+    const lk_ext_v1* ext = nullptr;
+    lk_handle_t page = 0;
+    bool built = false;
+    uint64_t model = 0;
+};
+LookMenuState lk_menu;
+
+void VISE_CALL look_pick_action(void* user) { lk_pick.store(static_cast<int>(reinterpret_cast<intptr_t>(user))); }
+
+void looks_menu_shutdown()
+{
+    if (lk_menu.ext && lk_menu.page)
+        lk_menu.ext->unregister_submenu(lk_menu.page);
+    lk_menu = LookMenuState{};
+}
+
+// One page with a row per look of the configured person. Clicking a row sets look_index and
+// lets the direct path put that look on; the list is rebuilt when the person changes.
+void looks_menu()
+{
+    if (!g_cfg.look_source)
+        return;
+    if (lk_menu.built && lk_menu.model == g_cfg.look_source)
+        return;
+    looks_menu_shutdown();
+    const lk_ext_v1* e = lk_find();
+    if (!e || !e->register_action)
+        return;
+    const auto outfits = model_outfits(g_cfg.look_source);
+    if (outfits.empty())
+        return;
+    if (e->register_submenu("modmee_looks", "Modmee: Looks", "One of this person's looks, put on directly and held.", &lk_menu.page) != VISE_OK)
+        return;
+    lk_menu.ext = e;
+    lk_menu.model = g_cfg.look_source;
+    lk_menu.built = true;
+    for (size_t i = 0; i < outfits.size(); ++i) {
+        char label[40], desc[96];
+        std::snprintf(label, sizeof label, "Look %zu", i);
+        std::snprintf(desc, sizeof desc, "%08x - this person's look %zu", outfits[i].first, i);
+        lk_handle_t row = 0;
+        e->register_action("modmee_looks", label, desc, &look_pick_action, reinterpret_cast<void*>(static_cast<intptr_t>(i)), &row);
+    }
+    logf("look menu: %zu looks of %016llx are in the menu (Modmee: Looks)", outfits.size(), (unsigned long long)g_cfg.look_source);
+}
 
 // The game's default-look routine fills the 12-byte look (id, filed, kind) of a model's look.
 void look_default(uint32_t model_number, uint32_t index, uint8_t* out)
@@ -82,6 +131,21 @@ void looks_load_cancel()
 
 void looks_tick()
 {
+    looks_menu();
+    if (const int p = lk_pick.exchange(-1); p >= 0) {
+        char b[16];
+        std::snprintf(b, sizeof b, "%d", p);
+        ini_set("look_mode", "1");
+        ini_set("enabled", "0");
+        ini_set("look_index", b);
+        g_cfg.look_mode = 1;
+        g_cfg.enabled = false;
+        g_cfg.look_index = p;
+        look_forget();
+        lk_wear_word = 0;
+        lk_wear_id = INVALID_MODEL_ID;
+        logf("look: menu picked index %d", p);
+    }
     if (g_cfg.look_mode != 1) {
         look_forget();
         return;

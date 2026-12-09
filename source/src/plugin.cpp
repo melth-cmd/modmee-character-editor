@@ -4023,6 +4023,7 @@ extern "C" __declspec(dllexport) void core_shutdown()
     probe_shutdown();
     menu_shutdown();
     become_menu_shutdown();
+    looks_menu_shutdown();
     ol_shutdown();
     cc_shutdown();
     old_release();

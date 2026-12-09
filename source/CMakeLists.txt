@@ -11,7 +11,7 @@ set_target_properties(modmee PROPERTIES PREFIX "" SUFFIX ".asi")
 # The mod itself: the editor (LOOK_ONLY leaves out parts that are not in this package).
 add_library(modmee_core MODULE src/plugin.cpp)
 set_target_properties(modmee_core PROPERTIES PREFIX "" SUFFIX ".dll")
-target_compile_definitions(modmee_core PRIVATE LOOK_ONLY MODMEE_LOCAL_BUILD=lookdirect4)
+target_compile_definitions(modmee_core PRIVATE LOOK_ONLY MODMEE_LOCAL_BUILD=lookdirect5)
 
 foreach(t modmee modmee_core)
   target_include_directories(${t} PRIVATE ${VISE_SDK} src)
