@@ -13,7 +13,7 @@ bool story_ok(uint32_t who, const std::vector<Item>& items)
         if (!preset.id.look && story_body::own(who,s)) return true;
         if (preset.id.look && g_cfg.body_meshes) {
             if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready)
-                return story_body::selected(s,items,g_src_items,look_selected_meshes(who),who);
+                return story_body::selected(s,items,g_src_items,true,who);
             if (who == PERSCHAR_JASON && g_ol.who == who && (ol_on() || g_ol.st == OlState::Apply))
                 return story_body::selected(s,items,g_ol.items,true,who);
         }
@@ -21,7 +21,7 @@ bool story_ok(uint32_t who, const std::vector<Item>& items)
     }
     if (story_body::own(who, s)) return true;
     if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready)
-        return story_body::selected(s, items, g_src_items, look_selected_meshes(who), who);
+        return story_body::selected(s, items, g_src_items, g_cfg.body_meshes, who);
     if (who == PERSCHAR_JASON && g_ol.who == who && (ol_on() || g_ol.st == OlState::Apply))
         return story_body::selected(s, items, g_ol.items, g_cfg.body_meshes, who);
     return false;

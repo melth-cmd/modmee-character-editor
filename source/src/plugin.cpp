@@ -1431,14 +1431,12 @@ struct Config {
     double close_hold = 1.5;      // SMOOTH: seconds at most the played one stays hidden after the editor closes, until what the close puts on him is on (close_hold=; 0: shown at once, as before)
     bool body_swap = false;       // bodyswap.inc: body_swap=1: a look of the other sex brings that person's own body (the game's own switch to it); off by default (12-11: Jason once left unhurtable after a swap)
     bool hair_hit = true;         // hairhit.inc: hair collides with the played character's own size; hair_hit=0 leaves the game's collision as it is
-    bool face_only = false;       // "Face only from another person": only the donor's head/face slots change; hair, body and clothes stay Lucia's
+    bool face_only = false;       // "Face and body only": donor face/body/body shape, Lucia's own hair, hair colour and clothes
 };
 Config g_cfg;
 std::atomic<bool> g_knee_fix{true};  // animation jobs read this independently of ini reloads
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0x95460BFDB3907738ull;  // cs_mandy
 bool src_default() { return g_cfg.src_model == DEFAULT_SOURCE_MODEL; }
-bool face_only_on() { return g_cfg.face_only && g_cfg.enabled; }
-bool look_selected_meshes(uint32_t who) { return g_cfg.body_meshes && !(who == PERSCHAR_LUCIA && face_only_on()); }
 int wd_sex_of_model(uint64_t m);  // wear_ui.inc: the people list's person of that model - 1 a woman, 2 a man, 0 not known
 void wd_sex_sync();               // wear_ui.inc: the wardrobe set for the body the edited character shows now
 uint32_t wd_slot(uint32_t h);                                                         // wear.inc: the place a piece of the game's takes on a body (0: not known)
@@ -1582,7 +1580,7 @@ const char* DEFAULT_INI =
     "# " MM_NAME ".ini - read again whenever it changes (no restart needed)\n"
     "# 0: Lucia stays herself. 1: she wears the look of the person chosen in the menu or in the editor\n"
     "enabled=0\n"
-    "# 1: with enabled=1, take only the person's head/face slots; hair, body, size and clothes stay Lucia's\n"
+    "# 1: with enabled=1, take the person's face and body (shape/size/skin); Lucia's hair, hair colour and clothes stay hers\n"
     "face_only=0\n"
     "# take the person's plain body parts (arms, torso, legs) too; 0 keeps Lucia's\n"
     "body_meshes=1\n"
@@ -2179,15 +2177,14 @@ int appear_sub(uint32_t h)
 }
 // Sub-pages that belong to the face itself and always follow the person: eyebrows, eyelashes, teeth.
 bool sub_is_face(int sub) { return sub == 7 || sub == 9 || sub == 44; }
-// "Face only": the head and face slots of the person (not hair, skin layers, body, clothes or accessories).
-uint32_t face_only_slot(uint32_t h)
+// "Face and body only": donor hair (style, colour, accessories) is never taken; Lucia's own hair stays hers.
+bool face_body_only_hair(uint32_t h)
 {
     const uint32_t sl = wd_slot(h);
-    if (sl == story_body::head || sl == story_body::face) return sl;
-    if (in(zt::HEADS, h)) return story_body::head;
-    return 0;
+    if (sl == story_body::hair || sl == story_body::colour) return true;
+    const int sub = appear_sub(h);
+    return sub == 0 || sub == 1 || sub == 2;
 }
-bool face_only_piece(uint32_t h) { return face_only_slot(h) != 0; }
 // A look piece the player chose in the game (barber, salon, tattoo shop ...): an appearance item on Lucia
 // that is neither her stock hair nor one of the person's own pieces.
 bool is_custom_look(uint32_t h, int sub)
@@ -2384,38 +2381,6 @@ bool src_cloth_back(std::vector<Item>& list, const std::vector<Item>* look)
 }
 std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
 {
-    if (g_cfg.face_only) {
-        // Only the donor's head/face slots replace Lucia's own. Everything else she wears
-        // (hair, barber choices, body, skin, clothes, accessories) stays exactly as it is.
-        std::vector<Item> face;
-        std::vector<uint32_t> face_sl;
-        for (const auto& m : g_src_items) {
-            if (in(zt::CHILD_ITEMS, m.h)) continue;
-            const uint32_t sl = face_only_slot(m.h);
-            if (!sl) continue;
-            if (!contains(face, m.h)) face.push_back(m);
-            if (std::find(face_sl.begin(), face_sl.end(), sl) == face_sl.end()) face_sl.push_back(sl);
-        }
-        if (!face.empty()) {
-            std::vector<Item> out;
-            for (const auto& l : lucia_in) {
-                if (in(zt::CHILD_ITEMS, l.h)) continue;
-                const uint32_t sl = face_only_slot(l.h);
-                if (sl && std::find(face_sl.begin(), face_sl.end(), sl) != face_sl.end()) continue;
-                if (!contains(out, l.h)) out.push_back(l);
-            }
-            for (const auto& m : face)
-                if (!contains(out, m.h)) out.push_back(m);
-            g_custom_text = "face only";
-            return out;
-        }
-        static double said = -1e9;
-        if (g_now - said > 5.0) {
-            said = g_now;
-            logf("face only: no head or face piece found in the person's look (%zu pieces) - left as it is", g_src_items.size());
-        }
-        return lucia_in;
-    }
     // a man's look: nothing she wears of her own goes with it (see below); after one: his pieces off, her own back
     if (full_pick(PERSCHAR_LUCIA, g_cfg.src_model)) {
         g_custom_text.clear();
@@ -2467,7 +2432,8 @@ std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
     for (const auto& l : lucia) {
         const int sub = look_sub(l.h);
         bool keep;
-        if (g_cfg.remove.count(l.h) || is_old(l.h)) keep = false;
+        if (g_cfg.face_only && face_body_only_hair(l.h)) keep = true;  // face and body only: Lucia keeps her own hair
+        else if (g_cfg.remove.count(l.h) || is_old(l.h)) keep = false;
         else if (g_cfg.keep.count(l.h)) keep = true;
         else if (cross && is_body_mesh(l.h) && !g_cfg.body_meshes) keep = true;
         else if (cross) keep = false;  // a man's look: his pieces and clothes only (re-added from his list below)
@@ -2499,6 +2465,7 @@ std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
     std::string lf;     // lookfilter: the person's pieces that stay off (piece@place)
     std::string marks;  // #6: the person's freckles and moles left off
     for (const auto& m : g_src_items) {
+        if (g_cfg.face_only && face_body_only_hair(m.h)) continue;  // face and body only: never the donor's hair
         if ((is_wearable(m.h) && !src_clothes()) || g_cfg.skip.count(m.h) || src_cloth_off(m.h)) {
             if (!g_cfg.skip.count(m.h)) {
                 char b[16];
@@ -3775,7 +3742,7 @@ void dress_copies(vise::NativeHandle player)
             }
             continue;
         }
-        if (cs.has_look && g_cfg.frame && g_src_frame > 0 && !face_only_on())
+        if (cs.has_look && g_cfg.frame && g_src_frame > 0)
             frame_set(p, (g_who_played == PERSCHAR_LUCIA ? cc_frame(g_src_frame) : g_src_frame) - 1.f);
         if (cs.has_look && g_cfg.shape)
             do_shape(p, true);  // every frame: the game resets the head shape when a shop swaps a piece
@@ -5025,7 +4992,6 @@ void VISE_CALL on_tick(void*, double dt)
             logf(g_wear_word ? "the source model and its outfit are in memory (%.2f s)" : "the source model is loaded (%.2f s)", g_now - g_src_since);
             // Her look as read in an earlier start: no hidden copy needed, the swap can go on at once.
             bool have = look_load();
-            if (face_only_on()) g_src_frame = 0;
             // A look kept from a record without body controls ("Read everyone" used to store none): her face and
             // body kept Lucia's control values. Such a look is read again from the person, once.
             if (have && !src_default() && g_src_dofs.empty()) {
@@ -5051,7 +5017,7 @@ void VISE_CALL on_tick(void*, double dt)
                 if (person_load(g_cfg.src_model, r) && (r.sure || head_on())) {
                     g_src_items = r.items;
                     src_head_from(g_src_items);
-                    if (r.frame > 0 && !face_only_on())
+                    if (r.frame > 0)
                         g_src_frame = r.frame;
                     if (!r.dofs.empty()) {
                         g_src_dofs = r.dofs;
@@ -5293,7 +5259,7 @@ void VISE_CALL on_tick(void*, double dt)
             }
             logf("body controls of the person (%zu, ped %p): %s", md.size(), reinterpret_cast<void*>(mp), dofs_text(md).c_str());
             logf("frame of the person: %s", pn_frame(mp).c_str());
-            if (const float mf = frame_of(mp); mf > 0 && !face_only_on())
+            if (const float mf = frame_of(mp); mf > 0)
                 g_src_frame = mf;
             if (is_lucia) {
                 logf("frame of player: %s", pn_frame(player_ptr()).c_str());
@@ -5491,7 +5457,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     // shape capture: wear the person's whole kit for a moment and read the body controls it brings
-    if (!face_only_on() && (g_cap != Cap::None || (g_cfg.capture_shape != g_capture_done && g_shape_ok) || (g_src_dofs.empty() && g_shape_ok && g_cfg.shape && !g_shape_tried))) {
+    if (g_cap != Cap::None || (g_cfg.capture_shape != g_capture_done && g_shape_ok) || (g_src_dofs.empty() && g_shape_ok && g_cfg.shape && !g_shape_tried)) {
         switch (g_cap) {
         case Cap::None: {
             if (!lucia_defaults(pptr)) return;
@@ -5589,7 +5555,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
     g_was_enabled = true;
     g_own_back_real = false;  // a look is on again: no way back is due
-    g_shape_base = face_only_on() ? &g_lucia_dofs : &g_src_dofs;
+    g_shape_base = &g_src_dofs;
 
     const auto now = capture(ped);
     if (now.empty())
@@ -5597,7 +5563,7 @@ void VISE_CALL on_tick(void*, double dt)
     // Never learn the outgoing player's pieces as part of the incoming player's look.
     auto& current = g_subj.on ? g_preview_look : g_played_look;
     if (!current.may_replace(pptr, g_load_over_gen, g_subj.on ? g_subj.since : 0,
-                             now, g_src_items, look_selected_meshes(who)))
+                             now, g_src_items, g_cfg.body_meshes))
         return;
     // A game outfit with teeth but no head or meshes must reach the repair tick unchanged.
     // Learning it as Lucia's original or dressing a whole look over it hides the damage.
@@ -5754,7 +5720,7 @@ void VISE_CALL on_tick(void*, double dt)
         do_shape(pptr);
         g_shape_hold = pptr;
     }
-    if (g_cfg.frame && !face_only_on())
+    if (g_cfg.frame)
         frame_apply(pptr);
     else if (g_frame_ped)
         frame_restore();

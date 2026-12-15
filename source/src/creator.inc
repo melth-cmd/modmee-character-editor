@@ -3206,9 +3206,8 @@ void cc_head_off()
         g_cc_note = "The other person's head is off: this body has its own head again.";
     }
 }
-// ---- "Face only from another person" (Lucia only): replaces only the head and face slots.
-// Hair (and its colour), hair accessories, body, skin, size, clothes and wardrobe picks stay Lucia's,
-// so the barbers' hair colour and cuts remain editable. Uses the accepted look donor in g_src_items.
+// ---- "Face and body only from another person" (Lucia only): head, face, body parts, body shape/size and skin.
+// Hair (and its colour), hair accessories and clothes stay Lucia's, so the barbers' hair colour and cuts remain editable.
 int cc_face_now()  // index of the face person, -1 none, -3 not on the list
 {
     if (!g_cfg.face_only || !g_cfg.enabled || cc_other())
@@ -3226,7 +3225,7 @@ void cc_face_pick_begin()
         return;
     cc_head_pick_end();
     g_cc_face_pick = true;
-    g_cc_note = "Now pick the person whose face goes on Lucia. Only the head and face change; hair, body, clothes and makeup stay Lucia's.";
+    g_cc_note = "Now pick the person whose face and body go on Lucia. Hair and hair colour stay Lucia's.";
 }
 void cc_pick_face(int k)
 {
@@ -3250,8 +3249,8 @@ void cc_pick_face(int k)
         ini_set("picked", "1");
     if (!g_cfg.enabled)
         ini_set("enabled", "1");
-    g_cc_note = "Face only: taking the face of " + g_people[k].second + "...";
-    logf("creator: face only from '%s' asked for (model %016llx)", g_people[k].first.c_str(), (unsigned long long)m);
+    g_cc_note = "Face and body only: taking the face and body of " + g_people[k].second + "...";
+    logf("creator: face and body only from '%s' asked for (model %016llx)", g_people[k].first.c_str(), (unsigned long long)m);
 }
 void cc_face_off()
 {
@@ -3263,8 +3262,8 @@ void cc_face_off()
         ini_set("enabled", "0");
     if (g_cfg.face_only)
         ini_set("face_only", "0");
-    g_cc_note = "Face only is off: Lucia's own face is back.";
-    logf("creator: face only off");
+    g_cc_note = "Face and body only is off: Lucia's own look is back.";
+    logf("creator: face and body only off");
 }
 // a look is asked for: -1 the character's own, else a person on the list
 // VIEWCOVER hold (owner 12-11 14:52): a person's look picked here holds the view still (viewcover.h) until the look is on
@@ -4913,7 +4912,7 @@ struct CompanionChoice {
     bool valid(const std::vector<Item>& items) const {
         if (!model || items.empty() || source.empty()) return false;
         for (const auto& i : items) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
-        return story_body::selected(story_body::inspect(items),items,source,look_selected_meshes(who),who);
+        return story_body::selected(story_body::inspect(items),items,source,g_cfg.body_meshes,who);
     }
 };
 CompanionChoice read_companion(uint32_t who)
@@ -8467,7 +8466,7 @@ void wself_follow_tick()
     bool theirs = true;
     if (whole) {
         const auto& source = who == PERSCHAR_JASON ? g_ol.items : g_src_items;
-        theirs = story_body::selected(story_body::inspect(worn),worn,source,look_selected_meshes(who),who);
+        theirs = story_body::selected(story_body::inspect(worn),worn,source,g_cfg.body_meshes,who);
     } else if (who == PERSCHAR_JASON) {
         for (const auto& i : worn)
             if (!ol_clothing(i.h) && contains(g_ol.items, i.h) && !contains(g_ol.own, i.h))
@@ -9342,7 +9341,7 @@ void lc_tick()
     const auto& source = lucia ? g_src_items : g_ol.items;
     if (source.empty()) return;
     const auto worn = capture(player_ped());
-    if (worn.empty() || !story_body::selected(story_body::inspect(worn), worn, source, look_selected_meshes(s.who), s.who)) return;
+    if (worn.empty() || !story_body::selected(story_body::inspect(worn), worn, source, g_cfg.body_meshes, s.who)) return;
 
     if (!lc_clothes_ready(worn, lucia)) return;
 
@@ -9778,11 +9777,11 @@ void cc_build(CcView& v)
         if (g_cc_who == PERSCHAR_LUCIA && !g_pe.on) {  // face only: head/face slots, Lucia's hair/body/clothes stay
             const int fk = cc_face_now();
             if (g_cc_face_pick)
-                cc_row(v, 0, "Face only: now click a person below (click here to cancel)", A_FACEFROM, 0, "", true);
+                cc_row(v, 0, "Face and body only: now click a person below (click here to cancel)", A_FACEFROM, 0, "", true);
             else if (fk != -1)
-                cc_row(v, 0, "Face only from: " + (fk >= 0 ? g_people[fk].second : std::string("someone")) + " (click to take it off)", A_FACEFROM, 0, "head and face only; hair, body and clothes stay yours", true);
+                cc_row(v, 0, "Face and body only from: " + (fk >= 0 ? g_people[fk].second : std::string("someone")) + " (click to take it off)", A_FACEFROM, 0, "face and body only; hair and clothes stay yours", true);
             else
-                cc_row(v, 0, "Face only from another person", A_FACEFROM, 0, "click, then pick a person; only the head/face changes, hair and body stay yours");
+                cc_row(v, 0, "Face and body only from another person", A_FACEFROM, 0, "click, then pick a person; hair and clothes stay yours");
         }
         cc_row(v, 6, "The nearest person", A_NEAREST, 0, "stand within 4 m of them");
         const bool copyOK = !g_cc_head_pick && !g_cc_face_pick && !g_pe.on && (g_cc_who==PERSCHAR_LUCIA || g_cc_who==PERSCHAR_JASON);
@@ -9795,7 +9794,7 @@ void cc_build(CcView& v)
         cc_row(v, 2, b);
         const int head_index = cc_head_now();
         for (int i : ppl) {
-            cc_row(v, 6, g_people[i].second, A_PERSON, i, (g_cfg.face_only && g_cfg.enabled && g_cfg.src_model == cc_people_hashes()[i]) ? "face on now" : look == i ? "on now" : head_index == i ? "head on now" : cc_person_tags(i), look == i || head_index == i || (g_cfg.face_only && g_cfg.enabled && g_cfg.src_model == cc_people_hashes()[i]));
+            cc_row(v, 6, g_people[i].second, A_PERSON, i, (g_cfg.face_only && g_cfg.enabled && g_cfg.src_model == cc_people_hashes()[i]) ? "face+body on now" : look == i ? "on now" : head_index == i ? "head on now" : cc_person_tags(i), look == i || head_index == i || (g_cfg.face_only && g_cfg.enabled && g_cfg.src_model == cc_people_hashes()[i]));
             v.rows.back().copyClothes=copyOK;
         }
         if (ppl.empty())

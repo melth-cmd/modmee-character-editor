@@ -1539,7 +1539,7 @@ bool keep_whole_layers(uint32_t who, const std::vector<Item>& look, const std::v
 
     const auto& source = jason ? g_ol.items : g_src_items;
     if (!body_preset::complete(game) || !body_preset::complete(look) ||
-        !story_body::selected(story_body::inspect(game),game,source,look_selected_meshes(who),who)) return false;
+        !story_body::selected(story_body::inspect(game),game,source,g_cfg.body_meshes,who)) return false;
 
     // Check the full difference before keeping anything. A new item, changed
     // variant, duplicate hash or filtered piece is not a simple omission.
@@ -1597,7 +1597,7 @@ std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std:
     // Check the exact source here only. Apply still validates the actual collection.
     if (pending) {
         if (who != PERSCHAR_JASON || merged.size() > GT_MAX ||
-            !story_body::selected(story_body::inspect(merged), merged, *pending, look_selected_meshes(who), who))
+            !story_body::selected(story_body::inspect(merged), merged, *pending, g_cfg.body_meshes, who))
             return {};
         return merged;
     }
