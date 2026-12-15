@@ -1970,7 +1970,7 @@ bool cc_is_wd(int pg) { return pg <= P_WD && pg > P_WD - WD_NPAGES; }
 int cc_wd_index(int pg) { return P_WD - pg; }
 enum CcAct {
     A_NONE, A_SIZE, A_JG, A_CF, A_GN, A_FS, A_CTL, A_PAIR, A_FAT, A_MUSCLE, A_SKIN, A_WET, A_WARMTH,  // sliders
-    A_MEASURE, A_RESET_ALL, A_NAKED, A_GLASSES, A_HEADFROM, A_FS_RESET, A_PERSON, A_OWN, A_NEAREST, A_FSEX, A_FAGE, A_FSKIN, A_RANDOM_PERSON,
+    A_MEASURE, A_RESET_ALL, A_NAKED, A_GLASSES, A_HEADFROM, A_FACEFROM, A_FS_RESET, A_PERSON, A_OWN, A_NEAREST, A_FSEX, A_FAGE, A_FSKIN, A_RANDOM_PERSON,
     A_RANDOM_BODY, A_RANDOM_FACE, A_RESET_BODY, A_SLOT_NEW, A_SLOT, A_READ_ALL, A_SEARCH, A_NPC, A_NPC_NEAR,
     A_PE_SIZE, A_PE_CTL, A_PE_SAVE, A_PE_RESET, A_PE_LOOK, A_PE_SKIN,  // a person of the world in the editor: sliders, Save, Reset, their look
     A_WD_KIND, A_WD_PIECE, A_WD_NONE, A_WD_OWN, A_WD_RESET, A_WD_ALL, A_WD_JUMP,  // the wardrobe pages (wear_ui.inc)
@@ -3114,6 +3114,8 @@ std::string cc_look_name()
 // Both people are read with person_load in plugin.cpp, so both go through the adults-only check every time.
 extern uint64_t g_bc_head_next;
 bool g_cc_head_pick = false;           // the next person clicked gives the head
+bool g_cc_face_pick = false;           // the next person clicked gives the face only (head/face slots)
+void cc_face_pick_end();
 int g_cc_hp_sex = 0, g_cc_hp_skin = 0;  // the filters as they were before head picking narrowed them
 int cc_head_now()  // index of the head person, -1 none, -3 not on the list
 {
@@ -3151,6 +3153,7 @@ void cc_head_pick_end()
 }
 void cc_head_pick_begin()
 {
+    cc_face_pick_end();
     if (cc_other() || cc_look_now() == -1 || cc_look_now() == -3) {
         g_cc_note = "Put a person's look on Lucia first: the head goes onto that body.";
         return;
@@ -3203,6 +3206,66 @@ void cc_head_off()
         g_cc_note = "The other person's head is off: this body has its own head again.";
     }
 }
+// ---- "Face only from another person" (Lucia only): replaces only the head and face slots.
+// Hair (and its colour), hair accessories, body, skin, size, clothes and wardrobe picks stay Lucia's,
+// so the barbers' hair colour and cuts remain editable. Uses the accepted look donor in g_src_items.
+int cc_face_now()  // index of the face person, -1 none, -3 not on the list
+{
+    if (!g_cfg.face_only || !g_cfg.enabled || cc_other())
+        return -1;
+    const auto& hashes = cc_people_hashes();
+    for (size_t i = 0; i < hashes.size(); ++i)
+        if (hashes[i] == g_cfg.src_model)
+            return static_cast<int>(i);
+    return -3;
+}
+void cc_face_pick_end() { g_cc_face_pick = false; }
+void cc_face_pick_begin()
+{
+    if (g_cc_who != PERSCHAR_LUCIA || g_pe.on)
+        return;
+    cc_head_pick_end();
+    g_cc_face_pick = true;
+    g_cc_note = "Now pick the person whose face goes on Lucia. Only the head and face change; hair, body, clothes and makeup stay Lucia's.";
+}
+void cc_pick_face(int k)
+{
+    if (g_cc_who != PERSCHAR_LUCIA || g_pe.on || k < 0 || k >= static_cast<int>(g_people.size()))
+        return;
+    cc_face_pick_end();
+    cc_head_pick_end();
+    const uint64_t m = vise::game::model_hash64(g_people[k].first.c_str());
+    if (!m)
+        return;
+    lc_cancel();
+    g_full_model = 0;
+    if (g_cfg.head_model)
+        ini_set("head_model", "0");
+    char b[24];
+    snprintf(b, sizeof b, "%016llx", (unsigned long long)m);
+    ini_set("face_only", "1");
+    ini_set("source_kit", "0");
+    ini_set("source_model", m == DEFAULT_SOURCE_MODEL ? "0" : b);
+    if (!g_cfg.picked)
+        ini_set("picked", "1");
+    if (!g_cfg.enabled)
+        ini_set("enabled", "1");
+    g_cc_note = "Face only: taking the face of " + g_people[k].second + "...";
+    logf("creator: face only from '%s' asked for (model %016llx)", g_people[k].first.c_str(), (unsigned long long)m);
+}
+void cc_face_off()
+{
+    cc_face_pick_end();
+    if (!g_cfg.face_only && !g_cfg.enabled)
+        return;
+    lc_cancel();
+    if (g_cfg.enabled)
+        ini_set("enabled", "0");
+    if (g_cfg.face_only)
+        ini_set("face_only", "0");
+    g_cc_note = "Face only is off: Lucia's own face is back.";
+    logf("creator: face only off");
+}
 // a look is asked for: -1 the character's own, else a person on the list
 // VIEWCOVER hold (owner 12-11 14:52): a person's look picked here holds the view still (viewcover.h) until the look is on
 // the editor's copy and the copy was read back wearing it (the busy test of the editor's own busy mark, then look_in)
@@ -3244,6 +3307,9 @@ void cc_pick_person(int k)
     if (k >= static_cast<int>(g_people.size()))
         return;
     cc_head_pick_end();
+    cc_face_pick_end();
+    if (g_cfg.face_only)
+        ini_set("face_only", "0");
     if (k < 0) {
         g_full_model = 0;
         reset_layers(g_cc_who);
@@ -4847,7 +4913,7 @@ struct CompanionChoice {
     bool valid(const std::vector<Item>& items) const {
         if (!model || items.empty() || source.empty()) return false;
         for (const auto& i : items) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
-        return story_body::selected(story_body::inspect(items),items,source,g_cfg.body_meshes,who);
+        return story_body::selected(story_body::inspect(items),items,source,look_selected_meshes(who),who);
     }
 };
 CompanionChoice read_companion(uint32_t who)
@@ -8401,7 +8467,7 @@ void wself_follow_tick()
     bool theirs = true;
     if (whole) {
         const auto& source = who == PERSCHAR_JASON ? g_ol.items : g_src_items;
-        theirs = story_body::selected(story_body::inspect(worn),worn,source,g_cfg.body_meshes,who);
+        theirs = story_body::selected(story_body::inspect(worn),worn,source,look_selected_meshes(who),who);
     } else if (who == PERSCHAR_JASON) {
         for (const auto& i : worn)
             if (!ol_clothing(i.h) && contains(g_ol.items, i.h) && !contains(g_ol.own, i.h))
@@ -9276,7 +9342,7 @@ void lc_tick()
     const auto& source = lucia ? g_src_items : g_ol.items;
     if (source.empty()) return;
     const auto worn = capture(player_ped());
-    if (worn.empty() || !story_body::selected(story_body::inspect(worn), worn, source, g_cfg.body_meshes, s.who)) return;
+    if (worn.empty() || !story_body::selected(story_body::inspect(worn), worn, source, look_selected_meshes(s.who), s.who)) return;
 
     if (!lc_clothes_ready(worn, lucia)) return;
 
@@ -9709,8 +9775,17 @@ void cc_build(CcView& v)
             else
                 cc_row(v, 0, "Experimental - head from another person", A_HEADFROM, 0, "click, then pick a person");
         }
+        if (g_cc_who == PERSCHAR_LUCIA && !g_pe.on) {  // face only: head/face slots, Lucia's hair/body/clothes stay
+            const int fk = cc_face_now();
+            if (g_cc_face_pick)
+                cc_row(v, 0, "Face only: now click a person below (click here to cancel)", A_FACEFROM, 0, "", true);
+            else if (fk != -1)
+                cc_row(v, 0, "Face only from: " + (fk >= 0 ? g_people[fk].second : std::string("someone")) + " (click to take it off)", A_FACEFROM, 0, "head and face only; hair, body and clothes stay yours", true);
+            else
+                cc_row(v, 0, "Face only from another person", A_FACEFROM, 0, "click, then pick a person; only the head/face changes, hair and body stay yours");
+        }
         cc_row(v, 6, "The nearest person", A_NEAREST, 0, "stand within 4 m of them");
-        const bool copyOK = !g_cc_head_pick && !g_pe.on && (g_cc_who==PERSCHAR_LUCIA || g_cc_who==PERSCHAR_JASON);
+        const bool copyOK = !g_cc_head_pick && !g_cc_face_pick && !g_pe.on && (g_cc_who==PERSCHAR_LUCIA || g_cc_who==PERSCHAR_JASON);
         v.rows.back().copyClothes=copyOK;
         if (!(cc_other() && g_cc_who != PERSCHAR_JASON))  // shop-ui (12-10): a whole random character
             cc_row(v, 6, "Surprise me: everything", A_SURPRISE_ALL, 0, "look, face, body, clothes");
@@ -9720,7 +9795,7 @@ void cc_build(CcView& v)
         cc_row(v, 2, b);
         const int head_index = cc_head_now();
         for (int i : ppl) {
-            cc_row(v, 6, g_people[i].second, A_PERSON, i, look == i ? "on now" : head_index == i ? "head on now" : cc_person_tags(i), look == i || head_index == i);
+            cc_row(v, 6, g_people[i].second, A_PERSON, i, (g_cfg.face_only && g_cfg.enabled && g_cfg.src_model == cc_people_hashes()[i]) ? "face on now" : look == i ? "on now" : head_index == i ? "head on now" : cc_person_tags(i), look == i || head_index == i || (g_cfg.face_only && g_cfg.enabled && g_cfg.src_model == cc_people_hashes()[i]));
             v.rows.back().copyClothes=copyOK;
         }
         if (ppl.empty())
@@ -11006,6 +11081,9 @@ void cc_original()
     const int look = cc_look_now();
     const size_t sliders = g_cc_over.size(), kinds = g_wear.kinds.size();
     cc_head_pick_end();
+    cc_face_pick_end();
+    if (g_cfg.face_only)
+        ini_set("face_only", "0");
     if (who == PERSCHAR_LUCIA)  // the other person's head is Lucia's only (head_model): Jason's row leaves it alone
         cc_head_off();
     su_undo_wd_put({}, who, g_wear_cross);
@@ -11539,7 +11617,9 @@ void cc_press_do(const CcRow& r, int chip)
         live_begin(cc_other(), true);
         break;
     case A_PERSON:
-        if (g_cc_head_pick)
+        if (g_cc_face_pick)
+            cc_pick_face(r.arg);
+        else if (g_cc_head_pick)
             cc_pick_head(r.arg);
         else {
             lc_arm(r.arg);  // their clothes too, once the look is on
@@ -11558,7 +11638,9 @@ void cc_press_do(const CcRow& r, int chip)
         const auto ppl = cc_face_people();
         if (!ppl.empty()) {
             const int k = ppl[static_cast<size_t>(cc_rand(0, 0.9999f) * ppl.size()) % ppl.size()];
-            if (g_cc_head_pick)
+            if (g_cc_face_pick)
+                cc_pick_face(k);
+            else if (g_cc_head_pick)
                 cc_pick_head(k);
             else {
                 if (body_preset::saved.body) { body_preset::select({}); cc_touch(); }
@@ -11569,6 +11651,7 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     }
     case A_HEADFROM:
+        if (g_cc_face_pick) cc_face_pick_end();
         if (g_cc_head_pick) {
             cc_head_pick_end();
             g_cc_note = "Head picking cancelled.";
@@ -11576,6 +11659,15 @@ void cc_press_do(const CcRow& r, int chip)
             cc_head_off();
         else
             cc_head_pick_begin();
+        break;
+    case A_FACEFROM:
+        if (g_cc_face_pick) {
+            cc_face_pick_end();
+            g_cc_note = "Face picking cancelled.";
+        } else if (cc_face_now() != -1)
+            cc_face_off();
+        else
+            cc_face_pick_begin();
         break;
     case A_RANDOM_FACE:
         cc_random_face();
